@@ -1,0 +1,27 @@
+[project]
+name = "brickplan"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "purpleCowOnWheels", email = "daniel.sky.costanza@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "brickagent",
+    "pillow>=13.0.0",
+    "pypdf>=7.3.1",
+]
+
+[project.scripts]
+brickplan = "brickplan:main"
+
+[build-system]
+requires = ["uv_build>=0.12.7,<0.13.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pypdfium2>=5.15.2",
+    "pytest>=9.2.0",
+]
