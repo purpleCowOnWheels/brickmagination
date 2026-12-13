@@ -18,22 +18,7 @@ wheels = [
 ]
 
 [[package]]
-name = "bricknet"
-version = "0.1.1"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "numpy" },
-    { name = "platformdirs" },
-    { name = "pybullet" },
-    { name = "scipy" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/cc/94/54cf320d1db483ca92d0a3d387ea633eb61820825f145acc04a754aa6ac6/bricknet-0.1.1.tar.gz", hash = "sha256:8f0692b620b4b4578513047ec89d151c53385da478d9fc2c3d5091864d5d5529", size = 478646, upload-time = "2026-10-08T01:00:30.891Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/86/de/7abaf953d0cd3e65b1241dd740d22ef7969329856db1c3b64ab435506721/bricknet-0.1.1-py3-none-any.whl", hash = "sha256:cc011bf3fc57e2aae56fe4fadf1b819bc3afce9ef8295c2320026f613f502fcb", size = 487740, upload-time = "2026-10-08T01:00:29.045Z" },
-]
-
-[[package]]
-name = "brickplan"
+name = "brickmagination"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
@@ -59,6 +44,21 @@ requires-dist = [
 dev = [
     { name = "pypdfium2", specifier = ">=5.15.2" },
     { name = "pytest", specifier = ">=9.2.0" },
+]
+
+[[package]]
+name = "bricknet"
+version = "0.1.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy" },
+    { name = "platformdirs" },
+    { name = "pybullet" },
+    { name = "scipy" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/cc/94/54cf320d1db483ca92d0a3d387ea633eb61820825f145acc04a754aa6ac6/bricknet-0.1.1.tar.gz", hash = "sha256:8f0692b620b4b4578513047ec89d151c53385da478d9fc2c3d5091864d5d5529", size = 478646, upload-time = "2026-10-08T01:00:30.891Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/86/de/7abaf953d0cd3e65b1241dd740d22ef7969329856db1c3b64ab435506721/bricknet-0.1.1-py3-none-any.whl", hash = "sha256:cc011bf3fc57e2aae56fe4fadf1b819bc3afce9ef8295c2320026f613f502fcb", size = 487740, upload-time = "2026-10-08T01:00:29.045Z" },
 ]
 
 [[package]]

@@ -1,4 +1,4 @@
-# brickplan — build plan
+# Brickmagination — build plan
 
 A small command-line tool: **the LEGO you own + an image or a description → a buildable model and
 step-by-step instructions**, using only common basic bricks. No website. MIT licence.
@@ -109,7 +109,7 @@ phase is judged by looking at its output.
 - **Provider layer:** one interface, first adapter only. Others come in Phase 5.
 - Text prompt first, then image input.
 
-- **One command, prompt to PDF:** `brickplan run` chains brief → build → instructions, so a
+- **One command, prompt to PDF:** `brickmagination run` chains brief → build → instructions, so a
   model-generated build goes through the instructions step (not only the hand-made samples).
 - Share one LPub3D runner between the build loop's renders and the instructions module.
 - Orchestrator re-runs the phase's scoped tests before sign-off.
@@ -257,10 +257,8 @@ build still passes the engine.
 - Write `palette.json` in the engine's stock format and a readable summary of what was kept and
   what was dropped, with counts.
 
-- Repurpose from the old legoBuilder repo where useful (in its git history at `HEAD`, deleted in
-  the working tree): `src/lib/rebrickable.ts` (set and parts fetch), `src/lib/inventory.ts`
-  (totals across sets), `scripts/sample-inventory.json`, and the cached
-  `data/cache/rebrickable_colors_ldraw.json` (Rebrickable → LDraw colour mapping).
+- An earlier prototype (not part of this repository) had a set-and-parts fetch, a totals-across-sets
+  step and a Rebrickable → LDraw colour mapping that can be rewritten here.
 
 **Exit:** two or three real sets produce a palette, and the engine enforces it.
 
@@ -269,7 +267,7 @@ build still passes the engine.
 - README with install steps, a worked example and honest limits.
 - Example outputs in the repo.
 - Licence file, and notices for the tools and data it depends on.
-- Publish under the personal GitHub account.
+- Publish on GitHub.
 
 ---
 
@@ -283,15 +281,11 @@ build still passes the engine.
 - Review measurements on hand-built cases with known answers (a symmetric build scores 100%, a flat
   wall is flagged).
 
-## Reusable pieces in the old legoBuilder repo
+## Earlier prototype
 
-- `scripts/convert-down.mjs` — LDraw parse/flatten, grid rasterise, greedy retile, plate→brick
-  merge, step chunking (for consolidate, references, instructions).
-- `scripts/make-instructions.mjs`, `scripts/prepend-cover.py`, `src/lib/lpub3d.ts` — working
-  LPub3D flags, cover page, retry and crash handling (for instructions).
-- `src/lib/rebrickable.ts`, `src/lib/inventory.ts`, colour-mapping cache (for inventory, in git
-  history).
-- `data/omr-examples/` — downloaded official models (for references and tests).
+An earlier, separate prototype (not in this repository) had working LPub3D flags, cover-page code, an
+LDraw flatten/rasterise/retile converter and downloaded official example models. Ideas from it were
+rewritten in Python here where they were needed; none of its code is included.
 
 ## Known risks
 

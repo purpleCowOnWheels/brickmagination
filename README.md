@@ -1,81 +1,224 @@
-# brickplan
+# Brickmagination
 
-Turn an image or description into a buildable LEGO model and instructions. See `docs/PLAN.md`.
+Brickmagination turns a description (or a reference image) into a LEGO model made only of common basic bricks, plus a
+step-by-step instructions PDF. A Gemini model writes a build script that drives the [BrickAgent](https://github.com/kulits/BrickAgent)
+engine, which rejects invalid builds (overlaps, floating bricks, things that fall over), and LPub3D renders the PDF.
+
+![A 1,053-piece pirate galleon built by gemini-4-neon](examples/galleon-1000/final_home.png)
+
+*"a pirate galleon with no sails, about 1,000 pieces": gemini-4-neon, 1,053 pieces, one run, about $11 and 17 minutes to build; its
+[instructions](examples/galleon-1000/) take about 11 minutes more.*
+
+![Builds from 28 to 1,053 pieces on two models, with piece counts and costs](examples/overview.png)
+
+*Single runs, December 2026. More, with PDFs and build scripts: [examples/](examples/README.md). The small duck, 42 pieces, $0.43, is
+[in the gallery](examples/duck/) with its [instructions PDF](examples/duck/instructions.pdf).*
+
+![The same prompt, a red fire engine of about 100 pieces, on seven models](examples/comparisons/fire-engine-providers.png)
+
+*One run per model, so an illustration and not a ranking. Costs are list-price estimates.*
+
+![A pirate ship and a castle at 60, 150 and 400 pieces on two models, built whole and by sections](examples/comparisons/size-ladder-labeled.png)
+
+*More sheets (whole against by sections, review rounds, every small build) are in [examples/comparisons](examples/comparisons/README.md).
+Every instruction booklet we can publish, 26 files, is in the [manuals library](examples/manuals/README.md).*
+
+> **Brickmagination runs Python written by a language model on your computer.** Read [SECURITY.md](SECURITY.md) before you use
+> it, and use a container or VM for prompts or images you do not trust.
+>
+> LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or endorse this project.
+
+## Requirements
+
+- Python 3.12 or newer and [uv](https://docs.astral.sh/uv/).
+- A **Google Gemini API key**. The default model needs a paid (billing-enabled) key. See [Key setup](#key-setup).
+- About 1 GB of disk for the BrickNet collision meshes.
+- [LPub3D](https://www.lpub3d.io/) for renders and the instructions PDF.
+- Tested on macOS (Apple silicon) only. Linux may work; Windows will not (the LPub3D lock uses `fcntl`).
 
 ## Install
 
 ```
+git clone <this repository> && cd brickmagination
 uv sync
-uv run python -m bricknet fetch-meshes   # ~1 GB collider meshes, needed by collision/stability checks
+uv run python -m bricknet fetch-meshes      # about 1 GB, downloaded once; needed by the collision and stability checks
 ```
 
-On macOS with recent clang, `pybullet` fails to compile unless you set a flag:
+On macOS with a recent clang, `pybullet` fails to compile unless you set a flag:
 
 ```
 CFLAGS="-Dfdopen=fdopen" uv sync
 ```
 
-Rendering uses LPub3D (`/Applications/LPub3D.app`); tests that need it are skipped if it is missing.
+Install LPub3D from <https://www.lpub3d.io/>. brickmagination looks for it at `/Applications/LPub3D.app/Contents/MacOS/LPub3D`;
+anywhere else, set `LPUB3D_BIN` to the executable. Without LPub3D the model cannot render views while it builds and no PDF can be
+made; the tests that need it are skipped.
 
-## Build a model from a description or image (Phase 3)
+## Key setup
+
+1. Get a key in [Google AI Studio](https://aistudio.google.com/apikey).
+2. Copy the template and put the key in it:
+
+   ```
+   cp .env.example .env
+   # then edit .env so it reads  GEMINI_API_KEY=your-key
+   ```
+
+   `.env` is git-ignored. A `GEMINI_API_KEY` set in your shell overrides it. brickmagination looks for `.env` in the folder you run
+   it from, then in the project folder.
+3. The default model, **gemini-4-neon**, needs a **paid** key (billing enabled on the Google Cloud project behind it); free-tier keys
+   are refused for it. `gemini-4-hydrogen` has a free tier but a small one. `.env.example` also lists optional
+   `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` and `OPENAI_BASE_URL` for the other providers; `brickmagination doctor` reports which are set (yes or no).
+
+If the key is missing or Google rejects it, brickmagination stops with a short message naming `GEMINI_API_KEY`, the `.env` file and the
+URL above. It never prints any part of the key and never writes it to a run folder.
+
+## Quick start
 
 ```
-echo 'GEMINI_API_KEY=...' > .env        # git-ignored; read by providers.py, never logged or written to runs
-uv run brickplan build --prompt "a small red house with a sloped roof and a door" --model gemini-4-hydrogen
-uv run brickplan build --prompt "a small red house" --image reference.png --model gemini-4-hydrogen
-uv run brickplan compare --prompt "a simple green tree" --models gemini-4-hydrogen,gemini-4-neon
+uv run brickmagination doctor
+uv run brickmagination run "a small yellow duck" --max-parts 60
 ```
 
-Each run writes `runs/<timestamp>-<slug>-<model>/` with the prompt, brief, every build script version and engine
-report, every render, `transcript.jsonl`, the final `build.py` and `model.mpd`, and `result.json`
-(valid, parts, turns, tokens, seconds, stop reason). `compare` writes `comparison.md` and a contact sheet.
+`brickmagination doctor` checks Python, brickagent, the BrickNet meshes, LPub3D and whether a key is set (yes or no only), prints the fix
+for anything that fails, and makes no API call. `run` writes a folder under `runs/` and prints its result as JSON; open the PDF in
+it.
 
-The model places bricks only through the engine (`brickagent` plus the small grid helper `brickplan.kit.put`).
-**Build scripts are untrusted model-written Python run locally.** They run in a subprocess with the run folder as
-working directory, a timeout, and any environment variable whose name contains KEY, TOKEN, SECRET or PASSWORD
-removed. That is not a sandbox: they can still read and write files your user can. Run it on a machine where that
-is acceptable.
-
-LPub3D is used for renders and allows only one instance at a time in practice: a long PDF export started elsewhere
-blocks renders until it finishes.
-
-### One command: description or image to instructions PDF
+A larger build needs a higher part cap and a higher spending cap; the defaults stop small:
 
 ```
-uv run brickplan run --prompt "a small yellow duck" --model gemini-4-hydrogen
-uv run brickplan run --image ref.png --prompt "the object in the image" --model gemini-4-neon --max-parts 60
-uv run brickplan instructions runs/<run-folder>      # PDF from an existing run, no model call
+uv run brickmagination run "a pirate galleon with no sails, about 1,000 pieces" --max-parts 1100 --max-cost 15 \
+  --max-turns 80 --wall-clock 7200 --max-output-tokens 2000000 --max-renders 50
 ```
 
-`run` = brief, build loop, then the instructions booklet in the same run folder (`<subject>_instructions.pdf`,
-`<subject>_cover.png`, `<subject>.mpd`; the reference image goes on the cover). `instructions` takes a run folder or
-its `build.py` / `model.mpd`; it rebuilds the model from `build.py` under the run's `palette.json` in a scrubbed
-subprocess (it needs `build.py`, not just an .mpd).
+## What a run folder contains
 
-- **Key:** put `GEMINI_API_KEY=...` in the git-ignored `.env` (or the environment). Hydrogen has a free tier; neon and
-  carbon need a paid key. `gemini-4-argon` is retired (404).
-- **Timing (this Mac, see `docs/findings-phase3.md`):** the model build takes about 2 to 25 minutes depending on the
-  model (hydrogen about 3 to 5 min, neon 3 to 10, carbon 6 to 24). The booklet adds several minutes: every step page is
-  an LPub3D launch of several seconds.
-- **LPub3D:** all launches go through `src/brickplan/lpub.py` (one lock, timeout, retries,
-  `-ApplePersistenceIgnoreState YES`). Never pass `--fade-steps` or `--highlight-step`: they persist in your LPub3D
-  preferences and slow every later launch.
+Full detail, including compare and by-sections folders: [docs/outputs.md](docs/outputs.md).
 
-### Run caps (cost, time, turns)
+`runs/<time>-<subject>-<model>/` (git-ignored):
 
-Every `build`, `run` and `compare` model run is bounded. The caps are printed when the run starts and the totals when it ends (stderr), and recorded in `result.json`.
+| file | what |
+|---|---|
+| `prompt.txt`, `reference.*` | your inputs |
+| `brief.json`, `palette.json` | the model's plan (size, masses, symmetry, target parts) and the allowed parts and colours |
+| `build_NN.py`, `model_NN.mpd`, `report_NN.json` | every script version the model wrote, the model it produced, the engine's verdict |
+| `renders/`, `final_home.png` | views the model looked at; the final three-quarter view |
+| `transcript.jsonl` | the whole conversation, text and tool calls (no images, no key) |
+| `build.py`, `model.mpd` | the final (last valid) build |
+| `result.json` | valid or not, parts, turns, tokens, estimated cost, seconds, stop reason |
+| `<subject>_instructions.pdf`, `_cover.png`, `<subject>.mpd` | from `run` and `instructions` |
+
+`result.json` and `instructions_result.json` record absolute paths on your machine. Do not share a run folder without looking.
+
+## Commands
+
+| command | what it does |
+|---|---|
+| `brickmagination doctor` | check the setup; no API call, no cost |
+| `brickmagination run PROMPT [--image FILE]` | brief, build loop, then the instructions PDF |
+| `brickmagination build PROMPT [--image FILE]` | the same without the PDF |
+| `brickmagination instructions RUN_FOLDER` | make the PDF from an existing run; no model call |
+| `brickmagination compare PROMPT --models a,b` | build the same prompt with several models; writes `comparison.md` and a contact sheet |
+| `brickmagination refine RUN_FOLDER` | review rounds: the model revises a finished run; a revision is kept only if it is valid and the measured scores improve |
+| `brickmagination run-modules PROMPT` | experimental: plan modules, build each, join them, then the PDF |
+| `python -m brickmagination.review RUN_FOLDER` | measured review of a build (symmetry, depth, proportions, holes, strays); no model call |
+
+### Caps and budget flags
+
+Every model run is bounded; the caps print when it starts and the totals when it ends. A run that stops on a cap keeps its last
+valid build.
 
 | flag | default | meaning |
 |---|---|---|
+| `--model` | `gemini-4-neon` | which Gemini model |
+| `--max-parts` | follows the brief's target (offered at most 60) | part cap; raise it for anything bigger |
+| `--max-cost` | 3.00 | USD per run, estimated from tokens at list price with Gemini 4 input at 1.25x, so it errs high |
 | `--max-turns` | 25 | model turns |
-| `--max-cost` | 3.00 | USD per model run, estimated from cumulative input+output tokens (brief call included) with the price table in `providers.py`; Gemini 4 input is counted at 1.25x as the pricing page says, so the estimate errs high |
-| `--max-total-tokens` | 1,000,000 | used **instead of** `--max-cost` for a model with no known price (the run output says so) |
-| `--wall-clock` | 1800 s | checked before every call; each API call's timeout is also capped to the time left (never below 60 s) and no retry starts past the deadline |
-| `--max-output-tokens` | 250,000 | total output (thinking included) |
-| `--max-renders` | 20 | `view` calls (each renders and sends an image; the result says how many remain) (images drive input tokens) |
+| `--wall-clock` | 1800 | seconds |
+| `--max-output-tokens` | 250,000 | total output including thinking |
+| `--max-renders` | 20 | `view` calls (each sends images) |
+| `--stock N` | none | cap every part and colour at N |
 
-The loop checks the caps before each model call and stops with `stop_reason` `max_cost`, `max_total_tokens`, `wall_clock`, `max_output_tokens` or `max_turns`. When a run stops on any cap (or an error) after at least one valid build exists, the **last valid build is kept**: `valid` is true, `kept_version` says which, and `stop_reason` shows the cap.
+## Cost and time
 
-The model is told the limits in its first message and every tool result ends with a line such as
-`[budget: turns 7/25, cost $1.12/$3.00, time 540/1800 s, renders 3/20, last valid build build_05 (57 parts)]`.
-When the tightest budget (turns, cost or tokens, time, output tokens) passes 75% it is told to stop exploring and converge; at 90% (or 2 turns left) to make only the fixes needed for validity and call `finish`. The wording says whether a valid build already exists.
+Measured on this project's own runs, **single runs, December 2026**. One run per cell: another run of the same prompt can cost and
+take noticeably more or less. Prices are estimates from token counts; check your Google billing.
+
+| pieces | cost | build time |
+|---|---|---|
+| 60 | about $0.30 to $1.10 | 2 to 6 min |
+| 150 | about $0.80 to $1.70 | 5 to 12 min |
+| 400 | about $4 to $7 | 15 to 19 min |
+| 1,000 (a galleon on gemini-4-neon) | about $11 | 17 min |
+
+The booklet (LPub3D renders) is separate. Before renders were batched the 400-piece booklet took about 30 minutes; after, about 1
+minute (a later figure not stored in any run folder). The 1,053-piece galleon's booklet, made after batching, took 11 minutes.
+Optional review rounds (`brickmagination refine`) cost about $1.30 per build on average and gave a small visible gain.
+Costs are list-price estimates; Gemini 4 input is billed at 1.25x, which the cost cap includes but these figures mostly do not.
+The same 100-piece fire engine prompt on seven models cost $0.29 to $1.26 (one model has no list price) and took 2 to 17 minutes.
+That is one run each, so it is an illustration, not a ranking: [examples/fire-engine-providers](examples/fire-engine-providers/).
+Full tables, caps and advice for each size: [docs/costs.md](docs/costs.md).
+
+![Same prompts at 60, 150 and 400 pieces, on two models](examples/size-ladder.png)
+
+## Which model
+
+- **gemini-4-neon** (default): use it for anything large or curved. In the paired runs it cost about 1.5 to 2 times what hydrogen
+  did, and its ships looked better.
+- **gemini-4-hydrogen**: cheaper; fine for small boxy things such as a small castle. In these runs it was weaker on curved shapes
+  such as a ship hull.
+- Other providers (Anthropic, OpenAI and OpenAI-compatible servers) can be selected with `--model provider:model`; see
+  [docs/models.md](docs/models.md). **Only the Gemini models have been run end to end**; the rest are untested.
+- `gemini-4-carbon` is priced but only used when named; `gemini-4-argon` is retired.
+
+These are impressions from a handful of runs, not a benchmark.
+
+## Honest limits
+
+- Basic bricks only: bricks, plates, tiles, simple slopes and round parts in twelve colours. No minifigures, no stickers or printed
+  parts, no Technic. Curves become steps.
+- Results are blocky. The model can make something recognisable; it often makes a rough likeness (see the examples).
+- One run can differ a lot from the next, in cost, time and quality. Nothing here is a benchmark.
+- Valid means the engine accepts it: no overlaps, connected through studs, stands up under simulated gravity. It does not mean it
+  looks right, and nobody has built the PDFs from real bricks yet.
+- The review scores are rough measurements to steer revisions, not a judgement of quality.
+- The by-sections path (`run-modules`) is experimental.
+- Tested on macOS only.
+- The model writes Python that is run on your machine: see [SECURITY.md](SECURITY.md).
+
+## Examples
+
+Ten real runs with pictures, PDFs and build scripts are in [examples/](examples/README.md).
+
+| | |
+|---|---|
+| ![castle](examples/castle-60/final_home.png) 57-piece castle, neon | ![castle](examples/castle-400/final_home.png) 449-piece castle, neon |
+| ![ship](examples/pirate-ship-400/final_home.png) 449-piece ship, neon | ![galleon](examples/galleon-1000/final_home.png) 1,053-piece galleon, neon |
+
+## How it works
+
+1. **Brief.** The model writes a short plan: size, main masses, symmetry, target piece count.
+2. **Build loop.** The model writes a script that places parts through [`brickmagination.kit.put`](src/brickmagination/kit.py) and BrickAgent.
+   It never writes coordinates by hand. Each script is checked (see [SECURITY.md](SECURITY.md)), run, and validated by the
+   engine; the model reads the verdict, looks at renders, fixes and finishes. Budgets are shown to it on every turn.
+3. **Review and refine (optional).** Plain code measures the build; the model revises, and a revision is kept only if it is valid
+   and scores improve.
+4. **Instructions.** Steps are ordered bottom-up, LPub3D renders each page, and a cover and parts list are added.
+
+More in [docs/architecture.md](docs/architecture.md).
+
+## Project status
+
+Working: engine checks, the basic palette, the build loop with caps, instructions PDFs, measured review and refine rounds, model
+comparison, whole builds up to about 1,000 pieces. Experimental: building by sections. Not done: looking up official reference
+models, merging small pieces into larger ones, and building from the sets you own (an inventory). See [docs/PLAN.md](docs/PLAN.md)
+for the plan and the reasoning.
+
+## Licence
+
+MIT, see [LICENSE](LICENSE). Third-party software and data, including LPub3D (GPL, a separate program that is called, not bundled)
+and the LDraw parts library (CC BY), are listed in [NOTICE.md](NOTICE.md). Using Gemini is subject to Google's terms.
+
+LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or endorse this project.
+
+Contributing: [CONTRIBUTING.md](CONTRIBUTING.md). Publishing checklist for the maintainer: [docs/publishing-checklist.md](docs/publishing-checklist.md).

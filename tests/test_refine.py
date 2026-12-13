@@ -5,17 +5,17 @@ import json
 import pytest
 from PIL import Image
 
-from brickplan import agent
-from brickplan.engine import run_build_script
-from brickplan.palette import write_palette
-from brickplan.providers import ToolCall, Turn
-from brickplan.refine import refine
+from brickmagination import agent
+from brickmagination.engine import run_build_script
+from brickmagination.palette import write_palette
+from brickmagination.providers import ToolCall, Turn
+from brickmagination.refine import refine
 
 
 def house(gap: bool, extra: int = 0) -> str:
     return f'''
 from brickagent import Assembly
-from brickplan.kit import put
+from brickmagination.kit import put
 
 def build():
     m = Assembly("h")

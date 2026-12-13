@@ -5,10 +5,10 @@ import pytest
 from brickagent import check, connections
 from pypdf import PdfReader
 
-from brickplan import lpub
-from brickplan.instructions import (count_parts, count_steps, emit_mpd, make_instructions, order_steps, parts_list,
+from brickmagination import lpub
+from brickmagination.instructions import (count_parts, count_steps, emit_mpd, make_instructions, order_steps, parts_list,
                                     _bounds)
-from brickplan.samples import bridge, house
+from brickmagination.samples import bridge, house
 
 
 @pytest.fixture(scope="module", params=["house", "bridge"])
@@ -58,7 +58,7 @@ def test_layers_never_go_backwards(built):
 
 def test_no_tiny_remainder_steps():
     """Layers split into even groups, so a 9-part layer is 5+4, not 8+1."""
-    from brickplan.instructions import order_steps as o
+    from brickmagination.instructions import order_steps as o
     flat, steps = o(house(), cap=8)
     sizes = {}
     for s in steps:
@@ -115,7 +115,7 @@ def test_pdf_end_to_end(tmp_path):
 # ---------------------------------------------------------------- batched renders
 
 def test_recolour_steps_colours_by_step_and_keeps_geometry():
-    from brickplan import lpub_batch
+    from brickmagination import lpub_batch
     text = "0 FILE m\n1 7 1 2 3 1 0 0 0 1 0 0 0 1 3001.dat\n0 STEP\n1 7 4 5 6 1 0 0 0 1 0 0 0 1 3001.dat\n0 STEP\n0 NOFILE\n"
     out = lpub_batch.recolour_steps(text).splitlines()
     assert [l.split()[1] for l in out if l.startswith("1 ")] == ["4", "1"]
@@ -124,7 +124,7 @@ def test_recolour_steps_colours_by_step_and_keeps_geometry():
 
 def test_new_part_masks_find_changed_pixels(tmp_path):
     from PIL import Image
-    from brickplan import lpub_batch
+    from brickmagination import lpub_batch
     paths = []
     for n, box in enumerate([None, (2, 2, 6, 6)]):
         img = Image.new("RGBA", (10, 10), (0, 0, 0, 0))
@@ -137,14 +137,14 @@ def test_new_part_masks_find_changed_pixels(tmp_path):
 
 
 def test_render_steps_rejects_wrong_picture_count(monkeypatch, tmp_path):
-    from brickplan import lpub_batch
+    from brickmagination import lpub_batch
     monkeypatch.setattr(lpub, "run", lambda args, **kw: (tmp_path / "s01.png").write_bytes(b"x"))
     with pytest.raises(lpub_batch.BatchError):
         lpub_batch.render_steps(tmp_path / "m.mpd", "s", 3, work=tmp_path, args=[], size=10)
 
 
 def test_booklet_falls_back_when_batch_fails(monkeypatch, tmp_path):
-    from brickplan import instructions, lpub_batch
+    from brickmagination import instructions, lpub_batch
     called = []
     monkeypatch.setattr(instructions, "_batch_step_renders", lambda *a, **k: (_ for _ in ()).throw(lpub_batch.BatchError("x")))
     monkeypatch.setattr(instructions, "_single_step_renders", lambda *a, **k: called.append(1) or (_ for _ in ()).throw(StopIteration))

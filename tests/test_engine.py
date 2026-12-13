@@ -6,8 +6,8 @@ import textwrap
 import pytest
 from brickagent import Assembly, at
 
-from brickplan.engine import run_build_script, stats, validate
-from brickplan.palette import write_palette
+from brickmagination.engine import run_build_script, stats, validate
+from brickmagination.palette import write_palette
 
 
 def sound():
@@ -77,7 +77,7 @@ def test_run_build_script_round_trip(tmp_path):
     r = run_build_script(script, pal, timeout=120, mpd_path=tmp_path / "m.mpd")
     assert r.exit_code == 0, r.stderr
     assert r.report["ok"] and r.report["parts"] == 2 and r.report["stats"]["parts"] == 2
-    assert "noise" in r.stdout and "BRICKPLAN_REPORT" not in r.stdout
+    assert "noise" in r.stdout and "BRICKMAGINATION_REPORT" not in r.stdout
     assert (tmp_path / "m.mpd").exists()
 
 

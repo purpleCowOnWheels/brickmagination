@@ -6,7 +6,7 @@ import textwrap
 import brickagent as ba
 import pytest
 
-from brickplan import palette as pal
+from brickmagination import palette as pal
 
 BANNED = ("technic", "minifig", "hinge", "pattern", "sticker", "print", "wedge", "arch", "clip", "axle", "wheel pin",
           "socket", "window", "door", "wheel", "figure", "towball")

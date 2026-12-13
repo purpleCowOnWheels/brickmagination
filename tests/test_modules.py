@@ -5,9 +5,9 @@ import json
 
 import pytest
 
-from brickplan import agent, modules
-from brickplan.modules import (PlanError, make_plan, module_cap, part_caps, run_modules, shares, validate_plan, weights)
-from brickplan.providers import ToolCall, Turn
+from brickmagination import agent, modules
+from brickmagination.modules import (PlanError, make_plan, module_cap, part_caps, run_modules, shares, validate_plan, weights)
+from brickmagination.providers import ToolCall, Turn
 
 MODEL = "gemini-4-hydrogen"  # priced; the Fake provider answers instead of the API
 
@@ -23,7 +23,7 @@ PLAN = {"subject": "tower", "modules": [
     mod("cap", 2, 2, 1, 1, 1, 4, attaches=[{"to": "mid", "face": "bottom"}]),
 ]}
 
-PLATE = 'from brickagent import Assembly\nfrom brickplan.kit import put\n\ndef build():\n    m = Assembly("{n}")\n{body}\n    return m\n'
+PLATE = 'from brickagent import Assembly\nfrom brickmagination.kit import put\n\ndef build():\n    m = Assembly("{n}")\n{body}\n    return m\n'
 BASE = PLATE.format(n="base", body='    put(m, "plate 4x4", 0, 0, 0, color="green")')
 MID = PLATE.format(n="mid", body='    put(m, "brick 2x2", 0, 0, 0, color="red")')
 CAP = PLATE.format(n="cap", body='    put(m, "plate 2x2", 0, 0, 0, color="blue")')

@@ -1,4 +1,4 @@
-"""Build loop tests with a scripted fake provider: no network. A live test is skipped unless BRICKPLAN_LIVE=1."""
+"""Build loop tests with a scripted fake provider: no network. A live test is skipped unless BRICKMAGINATION_LIVE=1."""
 
 import json
 import os
@@ -6,13 +6,13 @@ from pathlib import Path
 
 import pytest
 
-from brickplan import agent
-from brickplan.agent import run_build
-from brickplan.providers import Gemini, ToolCall, Turn, estimate_cost
+from brickmagination import agent
+from brickmagination.agent import run_build
+from brickmagination.providers import Gemini, ToolCall, Turn, estimate_cost
 
 GOOD = """
 from brickagent import Assembly
-from brickplan.kit import put
+from brickmagination.kit import put
 
 def build():
     m = Assembly("t")
@@ -22,7 +22,7 @@ def build():
 """
 LOOSE = GOOD.replace('put(m, "brick 2x2", 1, 1, 1, color="red")', 'put(m, "brick 2x2", 8, 8, 0, color="red")')
 CRASH = "def build():\n    raise RuntimeError('boom')\n"
-PROBE = "import os\n" + GOOD.replace("def build():", "def build():\n    open('env_probe.txt','w').write(repr(os.environ.get('GEMINI_API_KEY')))")
+PROBE = "import os\n" + GOOD.replace("def build():", "def build():\n    open('env_probe.txt','w').write(repr(os.environ.get('GEMINI_API_KEY')))")  # rejected by guard: used with check_script=False
 
 BRIEF = Turn(text=json.dumps({"subject": "test", "target_parts": 2}), input_tokens=10, output_tokens=5)
 
@@ -117,12 +117,22 @@ def test_output_token_cap(tmp_path):
 
 def test_api_key_never_written(tmp_path, monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "sk-test-SECRET-123")
-    r, _, d = run(tmp_path, call("write_build", code=PROBE), call("finish", summary="ok"))
+    r, _, d = run(tmp_path, call("write_build", code=GOOD), call("finish", summary="ok"))
     assert r["valid"]
-    assert (d / "env_probe.txt").read_text() == "None"  # build scripts do not see the key
     for f in d.rglob("*"):
         if f.is_file():
             assert b"sk-test-SECRET-123" not in f.read_bytes(), f
+
+
+def test_build_scripts_do_not_see_the_key(tmp_path, monkeypatch):
+    from brickmagination.engine import run_build_script
+    from brickmagination.palette import write_palette
+
+    monkeypatch.setenv("GEMINI_API_KEY", "sk-test-SECRET-123")
+    write_palette(tmp_path / "palette.json")
+    (tmp_path / "probe.py").write_text(PROBE)
+    run_build_script(tmp_path / "probe.py", tmp_path / "palette.json", cwd=tmp_path, scrub_env=True, check_script=False)
+    assert (tmp_path / "env_probe.txt").read_text() == "None"  # the env scrub, tested without the static check
 
 
 def test_gemini_echoes_raw_parts_and_masks_key():
@@ -142,7 +152,7 @@ def test_estimate_cost():
     assert estimate_cost("nope", 1, 1) is None
 
 
-@pytest.mark.skipif(not os.environ.get("BRICKPLAN_LIVE"), reason="live API test; set BRICKPLAN_LIVE=1")
+@pytest.mark.skipif(not os.environ.get("BRICKMAGINATION_LIVE"), reason="live API test; set BRICKMAGINATION_LIVE=1")
 def test_live_tiny_build(tmp_path):
     r = run_build("a tiny red brick on a green plate", "gemini-4-hydrogen", out=tmp_path, max_parts=10, max_turns=8)
     assert r["turns"] >= 1 and not r.get("error")
@@ -150,7 +160,7 @@ def test_live_tiny_build(tmp_path):
 
 # --- run / instructions / shared runner ------------------------------------------------------------------------
 def test_render_uses_shared_lpub_runner(tmp_path, monkeypatch):
-    from brickplan import lpub
+    from brickmagination import lpub
 
     monkeypatch.undo()  # drop the autouse fake render
     seen = {}
@@ -165,7 +175,7 @@ def test_render_uses_shared_lpub_runner(tmp_path, monkeypatch):
 
 
 def test_lpub_run_passes_ignore_state_flag_and_never_fade(monkeypatch, tmp_path):
-    from brickplan import lpub
+    from brickmagination import lpub
 
     calls = []
 
@@ -187,7 +197,7 @@ def test_lpub_run_passes_ignore_state_flag_and_never_fade(monkeypatch, tmp_path)
 
 
 def test_run_command_makes_instructions(tmp_path, monkeypatch, capsys):
-    from brickplan import cli
+    from brickmagination import cli
 
     monkeypatch.setattr(cli, "run_build", lambda *a, **k: _fake_build(tmp_path))
     made = {}
@@ -196,7 +206,7 @@ def test_run_command_makes_instructions(tmp_path, monkeypatch, capsys):
         made["path"] = Path(path)
         return {"pdf": Path(path) / "x.pdf", "pages": 3, "steps": 2}
 
-    import brickplan.booklet as booklet
+    import brickmagination.booklet as booklet
     monkeypatch.setattr(booklet, "make_booklet", fake_booklet)
     rc = cli.main(["run", "--prompt", "a test", "--model", "fake-model", "--out", str(tmp_path)])
     out = json.loads(capsys.readouterr().out)
@@ -211,7 +221,7 @@ def _fake_build(tmp_path):
 
 
 def test_run_command_skips_instructions_when_invalid(tmp_path, monkeypatch, capsys):
-    from brickplan import cli
+    from brickmagination import cli
 
     monkeypatch.setattr(cli, "run_build", lambda *a, **k: run_build("a test", "fake-model", provider=Fake(
         BRIEF, *[Turn(text="no")] * 3), run_dir=tmp_path / "r2"))
@@ -221,7 +231,7 @@ def test_run_command_skips_instructions_when_invalid(tmp_path, monkeypatch, caps
 
 
 def test_booklet_resolve_run(tmp_path):
-    from brickplan.booklet import resolve_run
+    from brickmagination.booklet import resolve_run
 
     with pytest.raises(FileNotFoundError):
         resolve_run(tmp_path / "model.mpd")
@@ -311,7 +321,7 @@ def test_view_cap(tmp_path):
 def test_gemini_deadline_caps_timeout_and_stops_retries(monkeypatch):
     import urllib.error
     import time as _t
-    from brickplan import providers
+    from brickmagination import providers
 
     seen = []
 
@@ -336,7 +346,7 @@ def test_estimate_cost_input_multiplier():
 
 
 def test_compare_defaults_exclude_carbon_and_argon(tmp_path, monkeypatch):
-    from brickplan import cli
+    from brickmagination import cli
 
     seen = []
     monkeypatch.setattr(cli, "run_build", lambda p, m, run_dir, **k: seen.append(m) or run_dir.mkdir(parents=True) or {
@@ -352,7 +362,7 @@ def test_compare_defaults_exclude_carbon_and_argon(tmp_path, monkeypatch):
 # --- building a big script over several calls --------------------------------------------------------------------
 SECT = '''
 from brickagent import Assembly
-from brickplan.kit import put
+from brickmagination.kit import put
 
 SECTIONS = []
 def section(f):

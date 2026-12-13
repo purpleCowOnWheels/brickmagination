@@ -1,7 +1,9 @@
 [project]
-name = "brickplan"
+name = "brickmagination"
 version = "0.1.0"
-description = "Add your description here"
+description = "Turn a description or image into a buildable basic-brick LEGO model and instructions PDF, using a Gemini model and the BrickAgent engine"
+license = "MIT"
+license-files = ["LICENSE"]
 readme = "README.md"
 authors = [
     { name = "purpleCowOnWheels", email = "daniel.sky.costanza@gmail.com" }
@@ -13,8 +15,14 @@ dependencies = [
     "pypdf>=7.3.1",
 ]
 
+[project.urls]
+Homepage = "https://github.com/purpleCowOnWheels/brickmagination"
+Repository = "https://github.com/purpleCowOnWheels/brickmagination"
+Issues = "https://github.com/purpleCowOnWheels/brickmagination/issues"
+
 [project.scripts]
-brickplan = "brickplan:main"
+brickmagination = "brickmagination:main"
+bmag = "brickmagination:main"
 
 [build-system]
 requires = ["uv_build>=0.12.7,<0.13.0"]

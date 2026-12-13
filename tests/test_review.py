@@ -3,8 +3,8 @@ import time
 import pytest
 from brickagent import Assembly
 
-from brickplan.kit import footprint, put
-from brickplan.review import flat_parts, improved, review, voxelise
+from brickmagination.kit import footprint, put
+from brickmagination.review import flat_parts, improved, review, voxelise
 
 
 def vox(m):
@@ -272,7 +272,7 @@ def test_speed_on_a_1500_part_model():
 
 def test_review_from_a_build_script_in_a_subprocess(tmp_path):
     (tmp_path / "build.py").write_text(
-        "from brickagent import Assembly\nfrom brickplan.kit import put\n"
+        "from brickagent import Assembly\nfrom brickmagination.kit import put\n"
         "def build():\n    m = Assembly('x')\n    put(m, '3001', 0, 0, 0, color='red')\n"
         "    put(m, '3001', 0, 0, 3, color='blue')\n    return m\n")
     (tmp_path / "brief.json").write_text('{"size_studs": {"width": 4, "depth": 2}, "height_plates": 6}')
