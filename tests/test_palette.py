@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import sys
 import textwrap
@@ -78,7 +79,7 @@ def test_write_and_summary(tmp_path, config):
 
 def run_in_subprocess(tmp_path, palette_path, body):
     code = "import brickagent as ba\n" + textwrap.dedent(body)
-    env = {"BRICKAGENT_SET": str(palette_path), "PATH": "/usr/bin:/bin"}
+    env = {**os.environ, "BRICKAGENT_SET": str(palette_path)}  # keep BRICKNET_DATA and friends
     return subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, cwd=tmp_path)
 
 
