@@ -64,12 +64,12 @@ def name(r: dict) -> str:
 
 
 def run_one(model: str, prompt: str, folder: Path, parts: int, max_cost: float, reasoning: str = "medium",
-            max_total_tokens: int = 1_000_000, tag: str = "") -> dict:
+            max_total_tokens: int = 1_000_000, tag: str = "", palette: str | None = None) -> dict:
     d = folder / (safe_model(model) + (f"-{tag}" if tag else ""))
     label = f"{model} ({tag})" if tag else model
     try:
         r = run_build(prompt, model, run_dir=d, max_parts=parts, max_cost=max_cost, reasoning=reasoning,
-                      max_total_tokens=max_total_tokens)
+                      max_total_tokens=max_total_tokens, palette=palette)
         r = add_instructions(r, folder)
         sc = review_scores(r["run_dir"])
         r["review"] = {k: sc.get(k) for k in ("overall", "tidiness")}
@@ -175,6 +175,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("prompt", nargs="?", default=DEFAULT_PROMPT)
     ap.add_argument("--parts", type=int, default=100, help="part cap per build")
     ap.add_argument("--models", help="comma-separated, extra models only by naming them; default: one per provider (set OPENAI_MODEL or pass an openai model)")
+    ap.add_argument("--palette", default=None, metavar="FILE|mine", help="use only the bricks in this palette.json (see `bmag inventory`)")
     ap.add_argument("--max-cost", type=float, default=4.0, help="USD cap per model run (token cap where unpriced)")
     ap.add_argument("--max-total-tokens", type=int, default=1_000_000, help="token cap for models with no known price")
     ap.add_argument("--stop-spend", type=float, default=8.0, help="stop starting new models once estimated total passes this")
@@ -188,6 +189,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--not-run", action="append", default=[], metavar="MODEL=REASON", help="with --report-only: add a skipped row")
     ap.add_argument("--dry-run", action="store_true", help="print what would run or be skipped; spend nothing")
     a = ap.parse_args(argv)
+    if a.palette:  # fail before any run starts
+        from brickmagination.palette import palette_for
+
+        try:
+            palette_for(None, a.palette)
+        except (OSError, ValueError, KeyError) as e:
+            ap.error(f"--palette: {e}")
     models = [m.strip() for m in a.models.split(",") if m.strip()] if a.models else default_models()
     items = plan(models)
     for m, why in items:
@@ -213,7 +221,7 @@ def main(argv: list[str] | None = None) -> int:
             rows.append({"model": m, "status": "skipped", "reason": why})
             continue
         t = time.time()
-        r = run_one(m, a.prompt, folder, a.parts, a.max_cost, a.reasoning, a.max_total_tokens, a.tag)
+        r = run_one(m, a.prompt, folder, a.parts, a.max_cost, a.reasoning, a.max_total_tokens, a.tag, a.palette)
         spent += r.get("est_cost_capped_basis_usd") or r.get("est_cost_usd") or 0.0
         print(f"{m}: {r['status']} valid={r.get('valid')} parts={r.get('parts')} cost={_cost(r)} "
               f"{time.time() - t:.0f}s (estimated total ${spent:.2f})", file=sys.stderr)

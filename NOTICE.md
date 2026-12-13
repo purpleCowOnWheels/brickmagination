@@ -51,3 +51,12 @@ reference images are sent to Google) and about output, and note that free-tier a
 
 LEGO® is a trademark of the LEGO Group, which does not sponsor, authorize or endorse this project. Other names are the
 property of their owners.
+
+## Rebrickable (optional, for `brickmagination inventory --sets`)
+
+`brickmagination inventory --sets ...` reads part lists from the Rebrickable web API (https://rebrickable.com/api/) with your own free
+key. Only the key and set numbers are sent. Answers are cached on your machine in `inventory/cache/` and that folder is git-ignored;
+brickmagination does not redistribute Rebrickable data. Rebrickable's terms apply to your use of its API, which is **not checked** here.
+The set-parts answers carry Rebrickable's LDraw part and colour ids, which is how parts and colours are mapped; where a colour has no
+LDraw id the name is matched against the engine's colour names. The earlier prototype's Rebrickable-to-LDraw colour file was empty, so
+no data was copied from it. Its code was only used as a pointer to the API endpoint; the Python here is new.

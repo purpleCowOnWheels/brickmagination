@@ -6,6 +6,9 @@ One page. For the reasoning and the roadmap see `PLAN.md`; for engine behaviour 
 prompt / image
    |
    v
+inventory.py  optional, before any run: your sets -> Rebrickable (cached) -> totals -> map to engine parts and colours -> reduce by
+   |          the [inventory] rules -> inventory/palette.json. palette.py loads it (`--palette`); the engine enforces it
+   v
 brief.py      model -> JSON plan (size, masses, symmetry, target parts); the part cap follows the target
    |
    v
@@ -22,6 +25,14 @@ modules.py    experimental: plan modules, build each with the same loop, join as
    v
 instructions.py + booklet.py   step ordering, LDraw/MPD with steps, LPub3D export to PDF, cover and parts list
 ```
+
+## Palette and stock
+
+The engine reads one JSON file, `{part: {colour: count or null}}`, through `BRICKAGENT_SET`. The basic palette (`palette.py`) and a
+personal palette (`inventory.py`) are the same format, and `palette.palette_for(stock, path)` picks one. A part not in the file is
+refused when it is added. A colour not listed for a part, or a count that is exceeded, fails the check. So "basic shapes AND owned
+pieces" needs no extra engine code: the personal file only ever holds basic shapes you own. The prompt shows the real counts, and the
+part cap is lowered to the total pieces in the file.
 
 ## Parts
 

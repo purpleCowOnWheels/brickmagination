@@ -51,6 +51,19 @@ review round) and `refine_result.json` (scores before and after, cost, accepted 
 `result.json` and `instructions_result.json` hold absolute paths on your machine. Strip them before sharing a folder
 (the copies in `examples/` are trimmed).
 
+## After `brickmagination inventory --sets 31108-1 10698-1`
+
+```
+inventory/                git-ignored; never committed
+├── palette.json          {part: {colour: pieces you own}}, same format as the basic palette (read by the engine as BRICKAGENT_SET)
+├── summary.txt           rules used, rows and pieces before and after, top shapes and colours, what was dropped and why
+├── dropped.csv           every dropped row: reason, part, name, colour, quantity
+└── cache/sets/<set>.json raw Rebrickable answer per set, so reruns are offline
+```
+
+A run made with `--palette` copies the palette it used to `palette.json` in the run folder, and `result.json` gains `palette_file`
+and `pieces_available`.
+
 ## After `brickmagination compare "prompt" --models a,b`
 
 ```

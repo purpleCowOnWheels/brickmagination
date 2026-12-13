@@ -12,6 +12,7 @@ import tomllib
 from pathlib import Path
 
 DEFAULT_CONFIG = Path(__file__).resolve().parents[2] / "config" / "basic_palette.toml"
+DEFAULT_PERSONAL = Path("inventory") / "palette.json"  # where `bmag inventory` writes; git-ignored
 
 
 def load_config(path: str | Path | None = None) -> dict:
@@ -59,12 +60,78 @@ def _height(stem: str) -> int:
     return round((hi[1] - top) / 8)
 
 
-def summary(palette: dict, config: dict | None = None) -> str:
+def resolve_palette_path(spec: str | Path) -> Path:
+    """`mine` means the default output of `bmag inventory`; anything else is a path. Must exist."""
+    path = DEFAULT_PERSONAL if str(spec) == "mine" else Path(spec)
+    if not path.is_file():
+        hint = " Make it with `bmag inventory --sets <set numbers>`." if str(spec) == "mine" else ""
+        raise FileNotFoundError(f"palette file not found: {path}.{hint}")
+    return path
+
+
+def load_palette(path: str | Path) -> dict[str, dict[str, int | None]]:
+    """Read a palette.json written by `bmag inventory` or write_palette, and check the engine accepts every entry.
+
+    This is the same file the engine reads through BRICKAGENT_SET, so a file that loads here is one the engine will take.
+    """
+    from brickagent import color
+
+    from .inventory import engine_stems
+
+    data = json.loads(Path(path).read_text())
+    if not isinstance(data, dict) or not data:
+        raise ValueError(f"{path}: expected a non-empty JSON object of part -> colour -> count")
+    supported = engine_stems()
+    for stem, cols in data.items():
+        if stem not in supported:
+            raise ValueError(f"{path}: part {stem!r} is not one the engine can place")
+        if not isinstance(cols, dict) or not cols:
+            raise ValueError(f"{path}: part {stem!r} needs a {{colour: count}} object")
+        for c, n in cols.items():
+            color(c)  # KeyError names an unknown colour
+            if n is not None and (isinstance(n, bool) or not isinstance(n, int) or n < 1):
+                raise ValueError(f"{path}: {stem} in {c} has count {n!r}; use a positive whole number")
+    return data
+
+
+def palette_for(stock: int | None = None, palette: str | Path | None = None) -> dict[str, dict[str, int | None]]:
+    """The palette a run uses: the personal file if given (with --stock N as an extra cap), else the basic palette."""
+    if palette is None:
+        return build_palette(stock)
+    if stock is not None and stock < 1:
+        raise ValueError("stock must be a positive integer or None")
+    data = load_palette(resolve_palette_path(palette))
+    if stock is None:
+        return data
+    return {s: {c: (stock if n is None else min(n, stock)) for c, n in cols.items()} for s, cols in data.items()}
+
+
+def pieces_available(palette: dict) -> int | None:
+    """Total pieces the palette allows, or None when any count is unlimited."""
+    counts = [n for cols in palette.values() for n in cols.values()]
+    return None if any(n is None for n in counts) else sum(counts)
+
+
+def write_palette_data(path: str | Path, data: dict) -> Path:
+    path = Path(path)
+    path.write_text(json.dumps(data, indent=1))
+    return path
+
+
+def _name(stem: str) -> str:
+    from brickagent import name
+
+    return name(stem)
+
+
+def summary(palette: dict, config: dict | None = None, owned: bool | None = None) -> str:
     """Compact text for a model prompt: families, parts with footprint (studs) and height (plates), colours, stock."""
     config = config or load_config()
     names = {stem: name for f in config["families"].values() for stem, name in f["parts"]}
     colours = sorted({c for v in palette.values() for c in v})
     counts = {n for v in palette.values() for n in v.values()}
+    if owned is None:  # a personal inventory has real counts and is not the same colour grid for every part
+        owned = None not in counts and (len(counts) > 1 or len({tuple(sorted(v)) for v in palette.values()}) > 1)
     stock = "unlimited of each part and colour" if counts <= {None} else f"at most {max(n for n in counts if n)} of each part per colour"
     lines = [
         "Parts (LDraw number, name with stud footprint, h = height in plates; a brick is h3; studs not counted):"
@@ -73,8 +140,19 @@ def summary(palette: dict, config: dict | None = None) -> str:
         items = [f"{s} {n} h{_height(s)}" for s, n in spec["parts"] if s in palette]
         if items:
             lines.append(f"{fam}: " + "; ".join(items))
+    other = [s for s in palette if s not in names]  # parts outside the basic list (only with --shapes all)
+    if other:
+        lines.append("other: " + "; ".join(f"{s} {_name(s)} h{_height(s)}" for s in sorted(other)))
     lines.append("Colours: " + ", ".join(colours))
-    lines.append(f"Stock: {stock}; {len(palette)} parts.")
+    if owned:
+        total = pieces_available(palette)
+        lines.append(f"Stock: only the pieces you own. Total pieces available: {total}. Never use more of a part in a colour "
+                     "than is listed; a part or colour not listed is not available.")
+        lines.append("Owned (part: colour count, ...):")
+        for s in sorted(palette, key=lambda s: -sum(palette[s].values())):
+            lines.append(f"{s}: " + ", ".join(f"{c} {n}" for c, n in sorted(palette[s].items(), key=lambda kv: -kv[1])))
+    else:
+        lines.append(f"Stock: {stock}; {len(palette)} parts.")
     return "\n".join(lines)
 
 

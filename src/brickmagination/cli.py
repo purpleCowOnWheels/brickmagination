@@ -88,6 +88,7 @@ def _main(argv: list[str] | None = None) -> int:
         p.add_argument("--image")
         p.add_argument("--max-parts", type=int, default=None, help="part cap (default: brief target_parts + ~15%%)")
         p.add_argument("--stock", type=int, default=None, help="cap every part/colour at N")
+        p.add_argument("--palette", default=None, metavar="FILE|mine", help="use only the bricks in this palette.json (made by `bmag inventory`); `mine` means inventory/palette.json. --stock still caps each part and colour")
         p.add_argument("--out", default="runs")
         p.add_argument("--max-turns", type=int, default=25)
         p.add_argument("--max-output-tokens", type=int, default=250_000, help="total per run, thinking included")
@@ -108,6 +109,9 @@ def _main(argv: list[str] | None = None) -> int:
         else:
             p.add_argument("--models", default=",".join(DEFAULT_MODELS),
                            help="comma-separated (default: %(default)s; carbon and argon only when named)")
+    from .inventory import add_arguments as add_inventory_arguments
+
+    add_inventory_arguments(sub.add_parser("inventory", help="make a palette.json from the sets you own (Rebrickable or a local file)"))
     sub.add_parser("doctor", help="check Python, brickagent, BrickNet meshes, LPub3D and the API key (no API call, no cost)")
     ip = sub.add_parser("instructions", help="make the instructions PDF from an existing run folder (no model call)")
     ip.add_argument("path", help="run folder, or its build.py / model.mpd")
@@ -120,6 +124,8 @@ def _main(argv: list[str] | None = None) -> int:
     rp.add_argument("--round-cost", type=float, default=1.0)
     rp.add_argument("--budget", type=float, default=2.0)
     rp.add_argument("--max-parts", type=int, default=None)
+    rp.add_argument("--palette", default=None, metavar="FILE|mine",
+                    help="replace the run's palette with this palette.json (default: the one the run used)")
     mp = sub.add_parser("run-modules", help="build by components: plan modules, build each, join, then the instructions PDF")
     mp.add_argument("prompt_pos", nargs="?", default="", metavar="PROMPT")
     mp.add_argument("--prompt", default="")
@@ -128,20 +134,32 @@ def _main(argv: list[str] | None = None) -> int:
     mp.add_argument("--max-cost", type=float, default=5.0, help="one USD cap for the whole run (estimate; Gemini 4 input counted at 1.25x)")
     mp.add_argument("--max-turns", type=int, default=14, help="model turns per module")
     mp.add_argument("--stock", type=int, default=None)
+    mp.add_argument("--palette", default=None, metavar="FILE|mine", help="use only the bricks in this palette.json (made by `bmag inventory`); `mine` means inventory/palette.json. --stock still caps each part and colour")
     mp.add_argument("--out", default="runs")
     mp.add_argument("--no-instructions", action="store_true", help="skip the PDF")
     a = ap.parse_args(argv)
+    if getattr(a, "palette", None):  # fail before any model call
+        from .palette import palette_for
+
+        try:
+            palette_for(None, a.palette)
+        except (OSError, ValueError, KeyError) as e:
+            ap.error(f"--palette: {e}")
     if a.cmd == "doctor":
         from .doctor import run_doctor
 
         return run_doctor()
+    if a.cmd == "inventory":
+        from .inventory import run_inventory
+
+        return run_inventory(a)
     if a.cmd == "run-modules":
         from .modules import run_modules
 
         a.prompt = a.prompt or a.prompt_pos
         if not a.prompt:
             ap.error("give a prompt")
-        r = run_modules(a.prompt, a.model, max_parts=a.max_parts, max_cost=a.max_cost, out=a.out, stock=a.stock,
+        r = run_modules(a.prompt, a.model, max_parts=a.max_parts, max_cost=a.max_cost, out=a.out, stock=a.stock, palette=a.palette,
                         max_turns=a.max_turns)
         if not a.no_instructions:
             r = add_instructions(r, Path(a.out))
@@ -152,7 +170,7 @@ def _main(argv: list[str] | None = None) -> int:
 
         d = Path(a.run_dir)
         model = a.model or json.loads((d / "result.json").read_text())["model"]
-        r = refine(d, model, rounds=a.rounds, round_cost=a.round_cost, budget=a.budget, max_parts=a.max_parts)
+        r = refine(d, model, rounds=a.rounds, round_cost=a.round_cost, budget=a.budget, max_parts=a.max_parts, palette=a.palette)
         print(json.dumps(r, indent=1, default=str))
         return 0
     if a.cmd == "instructions":
@@ -164,7 +182,7 @@ def _main(argv: list[str] | None = None) -> int:
     a.prompt = a.prompt or a.prompt_pos
     if not (a.prompt or a.image):
         ap.error("give --prompt and/or --image")
-    kw = dict(image=a.image, max_parts=a.max_parts, stock=a.stock, max_turns=a.max_turns,
+    kw = dict(image=a.image, max_parts=a.max_parts, stock=a.stock, palette=a.palette, max_turns=a.max_turns,
               max_output_tokens=a.max_output_tokens, wall_clock=a.wall_clock,
               max_cost=a.max_cost, max_total_tokens=a.max_total_tokens, max_renders=a.max_renders,
               call_tokens=a.max_call_tokens, reasoning=a.reasoning)

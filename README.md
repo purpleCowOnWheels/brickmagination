@@ -91,6 +91,59 @@ uv run brickmagination run "a pirate galleon with no sails, about 1,000 pieces" 
   --max-turns 80 --wall-clock 7200 --max-output-tokens 2000000 --max-renders 50
 ```
 
+## Build only from bricks you own
+
+By default a build may use any basic shape in the basic colours, as many as it likes. You can limit it to the sets you own. The
+parts a build may use are then **the basic shapes AND the pieces you own**, in the colours you own, up to the count you own. A part
+you do not own is refused. A colour you do not own for that part is refused. Going over your count fails the check.
+
+1. Get a free Rebrickable key: make an account at [rebrickable.com](https://rebrickable.com), open Settings, then API, and
+   generate a key. Put it in `.env` as `REBRICKABLE_API_KEY=your-key` (see `.env.example`). Only the key and your set numbers are sent
+   to Rebrickable. The key is not needed for builds, and not at all if you import a local file.
+2. Make your palette:
+
+   ```
+   brickmagination inventory --sets 31108-1 10698-1
+   ```
+
+   This writes `inventory/palette.json`, a readable `inventory/summary.txt` and `inventory/dropped.csv` (every dropped row and why).
+   The folder is git-ignored, so your list stays on your machine. Raw Rebrickable answers are cached in `inventory/cache/`, so a
+   rerun works offline (`--refresh` fetches again). Spare parts in a set are skipped.
+   Your set numbers are saved in `inventory/sets.json`. Run `brickmagination inventory --sets 75192-1` later and the new set is
+   **added** to the saved ones (only the new set is fetched). `inventory` with no `--sets` rebuilds from the saved list, for example
+   after changing a rule. `--replace` uses exactly the sets you give.
+   It is strictly opt-in: without `--palette`, every command uses the basic palette as before.
+3. Build with it:
+
+   ```
+   brickmagination run "a small red house" --palette mine
+   ```
+
+   `--palette mine` means `inventory/palette.json`; you can also pass any palette file. It works with `run`, `build`, `compare`,
+   `run-modules`, `refine` and `scripts/compare_providers.py`. The model is shown your real colours and counts and the total number of
+   pieces you own, and the part cap never goes above that total. `--stock N` still works and caps every part and colour at N on top
+   of what you own. `brickmagination doctor` says whether a personal palette exists, and how many rows and pieces it has.
+
+Already have an inventory as a local JSON file (a list of `partNum`, `colorName`, `quantity` rows, under `inventory`, or sets with
+`parts`)? Use `brickmagination inventory --from-legobuilder-db path/to/db.json` instead. That file has no spare flag, so spares it
+already counted stay counted.
+
+What gets dropped, in this order, and the flag that changes it:
+
+| rule | default | flag |
+|---|---|---|
+| part has no match in the engine's part catalog (reported as "unmapped") | dropped | none |
+| colour has no match (reported as "unmapped") | dropped | none |
+| printed or patterned part | dropped | `--include-printed` counts it as its plain shape |
+| not one of the basic shapes in `config/basic_palette.toml` | dropped | `--shapes all` keeps any part the engine can place |
+| colour outside the basic colour list | **kept**: any colour you own that the engine knows | `--colours basic` restricts to the list |
+| part and colour with fewer than N pieces | N = 1, so nothing you own is thrown away | `--min-count N` |
+| colours beyond the top K by piece count | off | `--top-colours K` |
+| spare parts | skipped | `--include-spares` |
+
+Old and new moulds of one shape count as one: `3062a` is treated as the basic `3062b`, and `3023` as `3023b`. The defaults live in the
+`[inventory]` table of `config/basic_palette.toml`. The summary lists what could not be mapped.
+
 ## What a run folder contains
 
 Full detail, including compare and by-sections folders: [docs/outputs.md](docs/outputs.md).
@@ -120,6 +173,7 @@ Full detail, including compare and by-sections folders: [docs/outputs.md](docs/o
 | `brickmagination instructions RUN_FOLDER` | make the PDF from an existing run; no model call |
 | `brickmagination compare PROMPT --models a,b` | build the same prompt with several models; writes `comparison.md` and a contact sheet |
 | `brickmagination refine RUN_FOLDER` | review rounds: the model revises a finished run; a revision is kept only if it is valid and the measured scores improve |
+| `brickmagination inventory --sets 31108-1 10698-1` | make a palette from the sets you own (see below); no model call |
 | `brickmagination run-modules PROMPT` | experimental: plan modules, build each, join them, then the PDF |
 | `python -m brickmagination.review RUN_FOLDER` | measured review of a build (symmetry, depth, proportions, holes, strays); no model call |
 
@@ -138,6 +192,7 @@ valid build.
 | `--max-output-tokens` | 250,000 | total output including thinking |
 | `--max-renders` | 20 | `view` calls (each sends images) |
 | `--stock N` | none | cap every part and colour at N |
+| `--palette FILE` or `mine` | basic palette | use only the bricks you own (see "Build only from bricks you own") |
 
 ## Cost and time
 
@@ -210,8 +265,8 @@ More in [docs/architecture.md](docs/architecture.md).
 ## Project status
 
 Working: engine checks, the basic palette, the build loop with caps, instructions PDFs, measured review and refine rounds, model
-comparison, whole builds up to about 1,000 pieces. Experimental: building by sections. Not done: looking up official reference
-models, merging small pieces into larger ones, and building from the sets you own (an inventory). See [docs/PLAN.md](docs/PLAN.md)
+comparison, whole builds up to about 1,000 pieces. Experimental: building by sections. Building from the sets you own (an inventory) works. Not done: looking up official reference
+models and merging small pieces into larger ones. See [docs/PLAN.md](docs/PLAN.md)
 for the plan and the reasoning.
 
 ## Licence

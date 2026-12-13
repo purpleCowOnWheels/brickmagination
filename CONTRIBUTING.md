@@ -8,7 +8,7 @@ Small fixes and clear bug reports are welcome. This is a hobby project, so repli
   `uv run pytest tests/test_guard.py tests/test_engine.py`. The suite in `.github/workflows/tests.yml` runs offline: it needs
   no API key and skips tests that need LPub3D. Do not add tests that call the Gemini API or cost money; the one live test is
   opt-in (`BRICKMAGINATION_LIVE=1`).
-- Never commit a key, a `.env` file, or a run folder (`runs/` is git-ignored). Install the secret scan:
+- Never commit a key, a `.env` file, a run folder (`runs/` is git-ignored) or your personal set list and palette (`inventory/` is git-ignored). Inventory tests use a small made-up fixture and must not call Rebrickable. Install the secret scan:
   `pip install pre-commit && pre-commit install`.
 - Never pass `--fade-steps` or `--highlight-step` to LPub3D (see the README), and start LPub3D only through
   `src/brickmagination/lpub.py`.

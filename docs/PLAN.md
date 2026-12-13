@@ -246,6 +246,12 @@ build still passes the engine.
 
 **Goal:** turn sets you own into a small, practical list of parts.
 
+**Status: built** (`src/brickmagination/inventory.py`, `bmag inventory`, `--palette` on every build command). Choices that differ from
+the first sketch below: the defaults keep everything you own (minimum count 1, no colour limit, colours are any the engine knows)
+because the rule is a strict AND with what you own. Drop one-offs, the top-K colours and the basic colour list are flags
+(`--min-count`, `--top-colours`, `--colours basic`). Mould variants (3062a to 3062b) are counted as the basic shape; printed parts
+are dropped unless `--include-printed`. Checked on two real sets: see `docs/outputs.md` for the files it writes.
+
 - Fetch parts for each set number, total by part and colour, cache on disk.
 - Reduce, each rule adjustable in the Phase 2 config file:
   - **Basic shapes only:** bricks, plates, tiles, plain slopes, basic round pieces. Everything else

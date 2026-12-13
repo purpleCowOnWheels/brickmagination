@@ -28,7 +28,7 @@ from . import agent
 from .agent import Run, finalize, is_valid, slugify
 from .brief import parse_json
 from .engine import run_build_script
-from .palette import build_palette, summary, write_palette
+from .palette import palette_for, pieces_available, summary, write_palette_data
 from .providers import Provider, ProviderError, cap_mult, estimate_cost, make_provider, safe_model
 
 RESERVE_FRACTION = 0.20   # held back for joining
@@ -364,11 +364,12 @@ def _bounds_of(d: Path) -> dict | None:
 
 def build_module(plan: dict, mod: dict, provider: Provider, model: str, mdir: Path, *, cap_parts: int, cost_cap: float,
                  reserve_draw: float, max_turns: int, wall_clock: float, max_renders: int, stock: int | None,
-                 max_total_tokens: int, enforce_bbox: bool) -> dict:
+                 max_total_tokens: int, enforce_bbox: bool, palette: dict | None = None) -> dict:
     """Build one module in mdir with agent.Run. If it exhausts its cost cap, or is invalid or outside its box, it may
     run one continuation of at most `reserve_draw` dollars from the reserve (in mdir/extend/). Returns its record."""
     mdir.mkdir(parents=True, exist_ok=True)
-    write_palette(mdir / "palette.json", stock=stock)
+    palette = palette if palette is not None else palette_for(stock)
+    write_palette_data(mdir / "palette.json", palette)
     prompt = module_prompt(plan, mod, cap_parts)
     brief = module_brief(plan, mod, cap_parts)
     (mdir / "prompt.txt").write_text(prompt)
@@ -382,7 +383,7 @@ def build_module(plan: dict, mod: dict, provider: Provider, model: str, mdir: Pa
             if d != mdir:
                 shutil.copy(mdir / f, d / f)
         started = time.time()
-        run = Run(provider, prompt, d, max_parts=cap_parts, stock=stock, max_turns=max_turns, wall_clock=wall_clock,
+        run = Run(provider, prompt, d, max_parts=cap_parts, stock=stock, palette=palette, max_turns=max_turns, wall_clock=wall_clock,
                   max_cost=cap_usd, max_total_tokens=max_total_tokens, max_renders=max_renders, model=model)
         stop, error = "error", ""
         try:
@@ -585,7 +586,7 @@ def _patch_module(plan: dict, recs: dict, run_dir: Path, name: str, code: str, m
 # -------------------------------------------------------------------------------------------------------- the run
 def run_modules(prompt: str, model: str, *, max_parts: int = 150, max_cost: float = 5.0, out: str | Path = "runs",
                 provider: Provider | None = None, run_dir: Path | None = None, stock: int | None = None,
-                max_turns: int = 14, wall_clock: float = 900, max_renders: int = 8, max_total_tokens: int = 600_000,
+                palette: str | Path | None = None, max_turns: int = 14, wall_clock: float = 900, max_renders: int = 8, max_total_tokens: int = 600_000,
                 enforce_bbox: bool = True) -> dict:
     """Plan, build each module, join, check. Writes plan.json, modules/<name>/, build.py, model.mpd, final_home.png and
     result.json into the run folder and returns the result dict."""
@@ -596,7 +597,11 @@ def run_modules(prompt: str, model: str, *, max_parts: int = 150, max_cost: floa
         run_dir = Path(out) / f"{datetime.now():%Y%m%d-%H%M%S}-modules-{slugify(prompt)}-{safe_model(model)}"
     run_dir.mkdir(parents=True, exist_ok=True)
     (run_dir / "prompt.txt").write_text(prompt)
-    write_palette(run_dir / "palette.json", stock=stock)
+    pdata = palette_for(stock, palette)
+    write_palette_data(run_dir / "palette.json", pdata)
+    if (avail := pieces_available(pdata)) is not None and max_parts > avail:
+        print(f"[{model}] part cap {max_parts} lowered to the {avail} pieces the palette holds", file=sys.stderr)
+        max_parts = avail
     provider = provider or make_provider(model)
     result: dict = {"model": model, "prompt": prompt, "run_dir": str(run_dir), "mode": "by-components", "valid": False,
                     "max_parts": max_parts, "max_cost_usd": max_cost, "stop_reason": "error", "modules": [],
@@ -619,7 +624,7 @@ def run_modules(prompt: str, model: str, *, max_parts: int = 150, max_cost: floa
 
     print(f"[{model}] modules: part cap {max_parts}, cost cap ${max_cost:.2f}", file=sys.stderr)
     try:
-        plan, pi, po, first_errs = make_plan(provider, prompt, summary(build_palette(stock)), max_parts,
+        plan, pi, po, first_errs = make_plan(provider, prompt, summary(pdata), max_parts,
                                              deadline=started + wall_clock)
     except PlanError as e:
         result.update({"stop_reason": "plan_invalid", "error": str(e)})
@@ -654,7 +659,7 @@ def run_modules(prompt: str, model: str, *, max_parts: int = 150, max_cost: floa
         print(f"[modules] {m['name']} ({i + 1}/{len(mods)}): cap ${cap_usd:.2f}, parts <= {caps[i]}", file=sys.stderr)
         rec = build_module(plan, m, provider, model, run_dir / "modules" / m["name"], cap_parts=caps[i], cost_cap=cap_usd,
                            reserve_draw=draw, max_turns=max_turns, wall_clock=wall_clock, max_renders=max_renders,
-                           stock=stock, max_total_tokens=max_total_tokens, enforce_bbox=enforce_bbox)
+                           stock=stock, max_total_tokens=max_total_tokens, enforce_bbox=enforce_bbox, palette=pdata)
         recs[m["name"]] = rec
         result["modules"].append(rec)
         tin, tout = tin + rec["input_tokens"], tout + rec["output_tokens"]

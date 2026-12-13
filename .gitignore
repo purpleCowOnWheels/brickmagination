@@ -11,3 +11,4 @@ output/
 log.out
 scratch_batch/
 .blocked_terms
+inventory/

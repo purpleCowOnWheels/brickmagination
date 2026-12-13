@@ -36,6 +36,6 @@ jobs:
       - name: Offline tests (no API key, no LPub3D; those tests skip)
         run: >
           uv run pytest -q
-          tests/test_agent.py tests/test_engine.py tests/test_engine_guards.py tests/test_guard.py
+          tests/test_agent.py tests/test_engine.py tests/test_engine_guards.py tests/test_guard.py tests/test_inventory.py
           tests/test_instructions.py tests/test_modules.py tests/test_palette.py tests/test_refine.py
           tests/test_review.py tests/test_setup.py

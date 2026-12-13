@@ -82,7 +82,28 @@ def check_key() -> Check:
                  "OPENAI_BASE_URL are optional, for other providers (see docs/models.md).")
 
 
-CHECKS = (check_python, check_brickagent, check_meshes, check_lpub3d, check_key)
+def check_personal_palette() -> Check:
+    """Optional: is there a palette made from your own sets? Always passes; says yes/no, rows and pieces."""
+    import json
+
+    from .inventory import KEY_VAR
+    from .palette import DEFAULT_PERSONAL
+
+    key = f"{KEY_VAR}: {'yes' if _present(KEY_VAR) else 'no'}"
+    if not DEFAULT_PERSONAL.is_file():
+        return Check("Personal palette (optional)", True,
+                     f"no: {DEFAULT_PERSONAL} not found; {key}. Make one with `bmag inventory --sets <set numbers>`")
+    try:
+        data = json.loads(DEFAULT_PERSONAL.read_text())
+        rows = sum(len(c) for c in data.values())
+        pieces = sum(n or 0 for c in data.values() for n in c.values())
+    except (OSError, ValueError, AttributeError):
+        return Check("Personal palette (optional)", False, f"{DEFAULT_PERSONAL} exists but is not a valid palette file",
+                     "Make it again with `bmag inventory --sets <set numbers>`.")
+    return Check("Personal palette (optional)", True, f"yes: {DEFAULT_PERSONAL}, {rows} rows, {pieces} pieces; {key}")
+
+
+CHECKS = (check_python, check_brickagent, check_meshes, check_lpub3d, check_key, check_personal_palette)
 
 
 def run_doctor(out=None) -> int:

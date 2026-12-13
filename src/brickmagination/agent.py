@@ -20,7 +20,7 @@ from pathlib import Path
 from . import lpub
 from .brief import make_brief
 from .engine import run_build_script
-from .palette import summary, write_palette, build_palette
+from .palette import palette_for, pieces_available, summary, write_palette_data
 from .prompts import BUILD_SYSTEM
 from .providers import (ApiKeyError, Provider, ProviderError, Turn, call_token_limit, cap_mult, default_call_tokens,
                         estimate_cost, make_provider, safe_model)
@@ -127,7 +127,7 @@ class Run:
                  max_parts: int = 60, stock: int | None = None, max_turns: int = 25,
                  max_output_tokens: int = 250_000, wall_clock: float = 1800, script_timeout: float = 120,
                  max_cost: float = 3.0, max_total_tokens: int = 1_000_000, max_renders: int = 20, model: str | None = None,
-                 call_tokens: int = 32768):
+                 call_tokens: int = 32768, palette: dict | None = None):
         self.p, self.prompt, self.dir, self.image = provider, prompt, run_dir, image
         self.model = model or provider.model
         self.call_tokens = call_tokens  # output tokens (thinking included) allowed per model call
@@ -136,6 +136,7 @@ class Run:
         self.max_parts, self.max_turns, self.max_out, self.wall = max_parts, max_turns, max_output_tokens, wall_clock
         self.script_timeout = script_timeout
         self.stock = stock
+        self.palette = palette if palette is not None else palette_for(stock)
         self.s = _State()
         self.tin = self.tout = self.turns = 0
         self.transcript = (run_dir / "transcript.jsonl").open("a")
@@ -291,7 +292,7 @@ class Run:
 
     # -- loop --
     def run(self, brief: dict, deadline: float | None = None, first_message: str | None = None) -> str:
-        palette_text = summary(build_palette(self.stock))
+        palette_text = summary(self.palette)
         first = (f"Build this: {self.prompt or '(see the reference image)'}\n\nPart cap: at most {self.max_parts} parts.\n\n"
                  f"Palette:\n{palette_text}\n\nBrief:\n{json.dumps(brief, indent=1)}\n\n"
                  f"Budget for this run: {self.limits_text()}. Every tool result ends with a [budget: ...] line showing "
@@ -397,16 +398,19 @@ def finalize(run_dir: Path, run: Run, brief: dict | None, stop: str, started: fl
 HARD_CAP = 60  # ceiling offered to the brief model when no cap is given; the real cap then follows its target
 
 
-def cap_from_brief(brief: dict | None, fallback: int = HARD_CAP, headroom: float = 1.15) -> int:
-    """Part cap that follows the brief's target_parts with ~15% headroom (fallback if the brief has no usable target)."""
+def cap_from_brief(brief: dict | None, fallback: int = HARD_CAP, headroom: float = 1.15, limit: int | None = None) -> int:
+    """Part cap that follows the brief's target_parts with ~15% headroom (fallback if the brief has no usable target).
+
+    `limit` is the number of pieces the palette allows in total (a personal inventory); the cap never goes above it."""
     t = (brief or {}).get("target_parts")
+    cap = fallback
     if isinstance(t, (int, float)) and not isinstance(t, bool) and t >= 4:
-        return max(int(t) + 2, int(round(t * headroom)))
-    return fallback
+        cap = max(int(t) + 2, int(round(t * headroom)))
+    return cap if limit is None else min(cap, limit)
 
 
 def run_build(prompt: str, model: str, *, image: str | Path | None = None, max_parts: int | None = None, stock: int | None = None,
-              out: str | Path = "runs", provider: Provider | None = None, run_dir: Path | None = None,
+              palette: str | Path | None = None, out: str | Path = "runs", provider: Provider | None = None, run_dir: Path | None = None,
               max_turns: int = 25, max_output_tokens: int = 250_000, wall_clock: float = 1800,
               max_cost: float = 3.0, max_total_tokens: int = 1_000_000, max_renders: int = 20, call_tokens: int | None = None,
               reasoning: str | None = "medium") -> dict:
@@ -424,22 +428,28 @@ def run_build(prompt: str, model: str, *, image: str | Path | None = None, max_p
     if image:
         shutil.copy(image, run_dir / f"reference{Path(image).suffix}")
         img = load_image(image)
-    write_palette(run_dir / "palette.json", stock=stock)
+    pdata = palette_for(stock, palette)
+    write_palette_data(run_dir / "palette.json", pdata)
+    avail = pieces_available(pdata)  # total pieces owned when the palette is a personal inventory, else None
     provider = provider or make_provider(model, reasoning=reasoning)
     user_cap = max_parts
     max_parts = max_parts or HARD_CAP
+    if avail is not None and max_parts > avail:
+        print(f"[{model}] part cap {max_parts} lowered to the {avail} pieces the palette holds", file=sys.stderr)
+        max_parts = avail
     run = Run(provider, prompt, run_dir, image=img, max_parts=max_parts, stock=stock, max_turns=max_turns,
               max_output_tokens=max_output_tokens, wall_clock=wall_clock, max_cost=max_cost,
-              max_total_tokens=max_total_tokens, max_renders=max_renders, model=model, call_tokens=call_tokens)
+              max_total_tokens=max_total_tokens, max_renders=max_renders, model=model, call_tokens=call_tokens,
+              palette=pdata)
     print(f"[{model}] caps: {run.limits_text()}; output tokens {max_output_tokens:,}", file=sys.stderr)
     brief, stop, error = None, "error", ""
     try:
-        brief, bt = make_brief(provider, prompt, img, summary(build_palette(stock)), max_parts,
+        brief, bt = make_brief(provider, prompt, img, summary(pdata), max_parts,
                               deadline=started + wall_clock)
         run.tin, run.tout = bt.input_tokens, bt.output_tokens
         (run_dir / "brief.json").write_text(json.dumps(brief, indent=1))
         if user_cap is None:  # the cap follows the brief's target unless the caller fixed one
-            run.max_parts = cap_from_brief(brief)
+            run.max_parts = cap_from_brief(brief, limit=avail)
         run._log({"role": "brief", **{k: v for k, v in _jsonable_turn(bt).items() if k != "role"}})
         stop = run.run(brief)
     except ApiKeyError:
@@ -455,6 +465,8 @@ def run_build(prompt: str, model: str, *, image: str | Path | None = None, max_p
     # what the adapter actually sent (None: nothing, the provider default applied), and what was asked for
     r["reasoning"] = getattr(provider, "reasoning", getattr(provider, "thinking_level", reasoning))
     r["reasoning_requested"] = reasoning
+    if palette is not None:
+        r["palette_file"], r["pieces_available"] = str(palette), avail
     (run_dir / "result.json").write_text(json.dumps(r, indent=1))
     print(f"[{model}] done: valid={r['valid']} stop={r['stop_reason']} parts={r['parts']} turns={r['turns']} "
           f"tokens {r['input_tokens']:,} in / {r['output_tokens']:,} out, est ${r['est_cost_usd'] if r['est_cost_usd'] is not None else '?'} "

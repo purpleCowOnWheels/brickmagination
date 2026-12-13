@@ -49,3 +49,13 @@ parts = [
     ["3062b", "round brick 1x1"], ["3941", "round brick 2x2"], ["6141", "round plate 1x1"],
     ["18674", "round plate 2x2"], ["98138", "round tile 1x1"], ["14769", "round tile 2x2"],
 ]
+
+# Rules for `bmag inventory` (a palette from the sets you own). Each can be changed with a flag.
+# The result is the basic shapes (the families above) AND what you own, in the colours you own.
+[inventory]
+shapes = "basic"         # "basic": only the shapes listed above; "all": any part the engine can place
+colours = "owned"        # "owned": any colour you own that the engine knows; "basic": only the colours listed above
+min_count = 1            # drop part-and-colour rows with fewer pieces than this; 1 keeps everything you own
+top_colours = 0          # keep only the K colours with most pieces; 0 = off
+include_spares = false   # spare parts in a set are skipped
+include_printed = false  # printed parts are dropped; true counts them as their plain shape
