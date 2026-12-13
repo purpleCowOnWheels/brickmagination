@@ -12,6 +12,9 @@ from pathlib import Path
 from .agent import run_build, slugify
 
 
+DEFAULT_MODELS = ("gemini-4-hydrogen", "gemini-4-neon")
+
+
 def _row(r: dict) -> str:
     c = r.get("est_cost_usd")
     return (f"| {r['model']} | {'yes' if r['valid'] else 'no'} | {r['parts']} | {r['turns']} | {r['input_tokens']:,} | "
@@ -71,11 +74,13 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("prompt_pos", nargs="?", default="", metavar="PROMPT")
         p.add_argument("--prompt", default="")
         p.add_argument("--image")
-        p.add_argument("--max-parts", type=int, default=60)
+        p.add_argument("--max-parts", type=int, default=None, help="part cap (default: brief target_parts + ~15%%)")
         p.add_argument("--stock", type=int, default=None, help="cap every part/colour at N")
         p.add_argument("--out", default="runs")
         p.add_argument("--max-turns", type=int, default=25)
         p.add_argument("--max-output-tokens", type=int, default=250_000, help="total per run, thinking included")
+        p.add_argument("--max-call-tokens", type=int, default=32768,
+                       help="output tokens (thinking included) per model call; Gemini 4 allows up to 65536")
         p.add_argument("--wall-clock", type=float, default=1800, help="seconds per run")
         p.add_argument("--max-cost", type=float, default=3.0, help="USD per model run (estimate, Gemini 4 input at 1.25x)")
         p.add_argument("--max-total-tokens", type=int, default=1_000_000,
@@ -84,12 +89,50 @@ def main(argv: list[str] | None = None) -> int:
         if name in ("build", "run"):
             p.add_argument("--model", default="gemini-4-neon")
         else:
-            p.add_argument("--models", required=True, help="comma-separated")
+            p.add_argument("--models", default=",".join(DEFAULT_MODELS),
+                           help="comma-separated (default: %(default)s; carbon and argon only when named)")
     ip = sub.add_parser("instructions", help="make the instructions PDF from an existing run folder (no model call)")
     ip.add_argument("path", help="run folder, or its build.py / model.mpd")
     ip.add_argument("--title")
     ip.add_argument("--image", help="reference image for the cover (default: the run's reference.*)")
+    rp = sub.add_parser("refine", help="review rounds on a finished run folder: model revises, kept only if scores improve")
+    rp.add_argument("run_dir")
+    rp.add_argument("--model", help="default: the run's own model (result.json)")
+    rp.add_argument("--rounds", type=int, default=2)
+    rp.add_argument("--round-cost", type=float, default=1.0)
+    rp.add_argument("--budget", type=float, default=2.0)
+    rp.add_argument("--max-parts", type=int, default=None)
+    mp = sub.add_parser("run-modules", help="build by components: plan modules, build each, join, then the instructions PDF")
+    mp.add_argument("prompt_pos", nargs="?", default="", metavar="PROMPT")
+    mp.add_argument("--prompt", default="")
+    mp.add_argument("--model", default="gemini-4-hydrogen")
+    mp.add_argument("--max-parts", type=int, default=150, help="part cap for the whole model")
+    mp.add_argument("--max-cost", type=float, default=5.0, help="one USD cap for the whole run (estimate, input at 1.25x)")
+    mp.add_argument("--max-turns", type=int, default=14, help="model turns per module")
+    mp.add_argument("--stock", type=int, default=None)
+    mp.add_argument("--out", default="runs")
+    mp.add_argument("--no-instructions", action="store_true", help="skip the PDF")
     a = ap.parse_args(argv)
+    if a.cmd == "run-modules":
+        from .modules import run_modules
+
+        a.prompt = a.prompt or a.prompt_pos
+        if not a.prompt:
+            ap.error("give a prompt")
+        r = run_modules(a.prompt, a.model, max_parts=a.max_parts, max_cost=a.max_cost, out=a.out, stock=a.stock,
+                        max_turns=a.max_turns)
+        if not a.no_instructions:
+            r = add_instructions(r, Path(a.out))
+        print(json.dumps(r, indent=1, default=str))
+        return 0 if r["valid"] else 1
+    if a.cmd == "refine":
+        from .refine import refine
+
+        d = Path(a.run_dir)
+        model = a.model or json.loads((d / "result.json").read_text())["model"]
+        r = refine(d, model, rounds=a.rounds, round_cost=a.round_cost, budget=a.budget, max_parts=a.max_parts)
+        print(json.dumps(r, indent=1, default=str))
+        return 0
     if a.cmd == "instructions":
         from .booklet import make_booklet
 
@@ -101,7 +144,8 @@ def main(argv: list[str] | None = None) -> int:
         ap.error("give --prompt and/or --image")
     kw = dict(image=a.image, max_parts=a.max_parts, stock=a.stock, max_turns=a.max_turns,
               max_output_tokens=a.max_output_tokens, wall_clock=a.wall_clock,
-              max_cost=a.max_cost, max_total_tokens=a.max_total_tokens, max_renders=a.max_renders)
+              max_cost=a.max_cost, max_total_tokens=a.max_total_tokens, max_renders=a.max_renders,
+              call_tokens=a.max_call_tokens)
     if a.cmd in ("build", "run"):
         r = run_build(a.prompt, a.model, out=a.out, **kw)
         if a.cmd == "run":

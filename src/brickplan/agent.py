@@ -29,9 +29,15 @@ SEND_PX = 512  # renders are downscaled to this before being sent to the model
 
 TOOLS = [
     {"name": "write_build",
-     "description": "Save the full build script (must define build() -> Assembly), run it under the palette and "
-                    "return the engine check report and stats, or the traceback.",
-     "parameters": {"type": "object", "properties": {"code": {"type": "string", "description": "complete Python script"}},
+     "description": "Save the build script (must define build() -> Assembly), run it under the palette and "
+                    "return the engine check report and stats, or the traceback. mode 'replace' (default): code is the "
+                    "complete script. mode 'append': code is added to the end of the current script (build a big model over "
+                    "several calls). mode 'edit': the exact text in `old` (must occur once in the current script) is "
+                    "replaced by code (small fixes without resending the script).",
+     "parameters": {"type": "object", "properties": {
+         "code": {"type": "string", "description": "the script, the text to append, or the replacement text"},
+         "mode": {"type": "string", "enum": ["replace", "append", "edit"]},
+         "old": {"type": "string", "description": "mode edit only: exact existing text to replace"}},
                     "required": ["code"]}},
     {"name": "view",
      "description": "Render the current model (valid or not) and return the images, tiled and labelled.",
@@ -119,9 +125,11 @@ class Run:
     def __init__(self, provider: Provider, prompt: str, run_dir: Path, *, image: tuple[str, bytes] | None = None,
                  max_parts: int = 60, stock: int | None = None, max_turns: int = 25,
                  max_output_tokens: int = 250_000, wall_clock: float = 1800, script_timeout: float = 120,
-                 max_cost: float = 3.0, max_total_tokens: int = 1_000_000, max_renders: int = 20, model: str | None = None):
+                 max_cost: float = 3.0, max_total_tokens: int = 1_000_000, max_renders: int = 20, model: str | None = None,
+                 call_tokens: int = 32768):
         self.p, self.prompt, self.dir, self.image = provider, prompt, run_dir, image
         self.model = model or provider.model
+        self.call_tokens = call_tokens  # output tokens (thinking included) allowed per model call
         self.max_cost, self.max_total_tokens, self.max_renders = max_cost, max_total_tokens, max_renders
         self.t0 = time.time()
         self.max_parts, self.max_turns, self.max_out, self.wall = max_parts, max_turns, max_output_tokens, wall_clock
@@ -137,8 +145,20 @@ class Run:
         self.transcript.flush()
 
     # -- tools --
-    def write_build(self, code: str) -> str:
+    def write_build(self, code: str, mode: str = "replace", old: str = "") -> str:
         s = self.s
+        if mode == "append" or mode == "edit":
+            if not s.script:
+                return json.dumps({"ok": False, "error": f"mode {mode!r} needs an existing script: send the first one with mode 'replace'"})
+            if mode == "append":
+                code = s.script.rstrip("\n") + "\n\n" + code
+            elif not old or s.script.count(old) != 1:
+                return json.dumps({"ok": False, "error": "mode 'edit': `old` must match the current script exactly once "
+                                   f"(it matches {s.script.count(old) if old else 0} times). Nothing was changed."})
+            else:
+                code = s.script.replace(old, code)
+        elif mode != "replace":
+            return json.dumps({"ok": False, "error": f"unknown mode {mode!r}: use replace, append or edit"})
         s.version += 1
         n = s.version
         script = self.dir / f"build_{n:02d}.py"
@@ -231,6 +251,18 @@ class Run:
         return (f"{self.max_turns} turns, {money}, {self.wall / 60:.0f} minutes wall clock, {self.max_parts} parts, "
                 f"{self.max_renders} renders")
 
+    def big_note(self) -> str:
+        if self.max_parts <= 400:
+            return ""
+        return ("This is a big model, and one reply can only hold about 60,000 tokens (thinking included): do NOT try to "
+                "write the whole script at once. Make a first write_build that defines the imports, helpers and a build() "
+                "that runs a list of section functions, then add sections with write_build mode 'append', for example\n"
+                "  SECTIONS = []\n  def section(f): SECTIONS.append(f); return f\n"
+                "  def build(): m = Assembly('x'); [f(m) for f in SECTIONS]; return m\n"
+                "  @section\n  def hull(m): ...\n"
+                "and later calls append `@section\\ndef deck(m): ...` and so on (every call re-runs and checks the whole script). "
+                "Use mode 'edit' for small fixes. Use loops and helpers.\n\n")
+
     def budget_note(self, turn_no: int) -> str:
         """One compact line for every tool result, plus a nudge once the tightest budget is 75% / 90% used."""
         c, b = self.spent(), self.s.best
@@ -257,7 +289,7 @@ class Run:
         return line
 
     # -- loop --
-    def run(self, brief: dict, deadline: float | None = None) -> str:
+    def run(self, brief: dict, deadline: float | None = None, first_message: str | None = None) -> str:
         palette_text = summary(build_palette(self.stock))
         first = (f"Build this: {self.prompt or '(see the reference image)'}\n\nPart cap: at most {self.max_parts} parts.\n\n"
                  f"Palette:\n{palette_text}\n\nBrief:\n{json.dumps(brief, indent=1)}\n\n"
@@ -265,7 +297,8 @@ class Run:
                  "what is used. Plan for it: get a VALID build early (even a simple one), then improve it; renders are "
                  "the expensive part, so look only when it will change what you do. Reserve the last turns for fixing "
                  "and calling finish. If the run ends on a limit, your last valid build is kept.\n\n"
-                 "Write your first full build script now with write_build.")
+                 + self.big_note() + "Write your first full build script now with write_build.")
+        first = first_message or first
         msgs: list[dict] = [{"role": "user", "text": first, "images": [self.image] if self.image else []}]
         self._log({"role": "user", "text": first, "images": len(msgs[0]["images"])})
         t0, empty = time.time(), 0
@@ -282,7 +315,7 @@ class Run:
             if c is None and self.tin + self.tout >= self.max_total_tokens:
                 return "max_total_tokens"
             self.turns = turn_no
-            turn = self.p.complete(BUILD_SYSTEM, msgs, TOOLS, max_output_tokens=32768, deadline=deadline)
+            turn = self.p.complete(BUILD_SYSTEM, msgs, TOOLS, max_output_tokens=self.call_tokens, deadline=deadline)
             self.tin += turn.input_tokens
             self.tout += turn.output_tokens
             msgs.append({"role": "assistant", "turn": turn})
@@ -294,7 +327,8 @@ class Run:
                 nudge = "Use the tools. Call write_build with a full script, view to look, or finish when valid and done."
                 if turn.stop_reason == "MAX_TOKENS":
                     nudge = ("Your last reply hit the output limit while thinking and produced nothing. Think much less: "
-                             "write a short, simple script now and call write_build.")
+                             "write a short, simple script now and call write_build. For a big model, send the script in several "
+                             "smaller write_build calls with mode 'append'.")
                 nudge += "\n" + self.budget_note(turn_no)
                 msgs.append({"role": "user", "text": nudge, "images": []})
                 self._log({"role": "user", "text": nudge})
@@ -304,7 +338,8 @@ class Run:
             for c in turn.calls:
                 images: list = []
                 if c.name == "write_build":
-                    text = self.write_build(str(c.args.get("code", "")))
+                    text = self.write_build(str(c.args.get("code", "")), str(c.args.get("mode") or "replace"),
+                                            str(c.args.get("old") or ""))
                 elif c.name == "view":
                     ang = c.args.get("angles") or ["home"]
                     text, images = self.view(ang if isinstance(ang, list) else [ang])
@@ -358,10 +393,21 @@ def finalize(run_dir: Path, run: Run, brief: dict | None, stop: str, started: fl
     return result
 
 
-def run_build(prompt: str, model: str, *, image: str | Path | None = None, max_parts: int = 60, stock: int | None = None,
+HARD_CAP = 60  # ceiling offered to the brief model when no cap is given; the real cap then follows its target
+
+
+def cap_from_brief(brief: dict | None, fallback: int = HARD_CAP, headroom: float = 1.15) -> int:
+    """Part cap that follows the brief's target_parts with ~15% headroom (fallback if the brief has no usable target)."""
+    t = (brief or {}).get("target_parts")
+    if isinstance(t, (int, float)) and not isinstance(t, bool) and t >= 4:
+        return max(int(t) + 2, int(round(t * headroom)))
+    return fallback
+
+
+def run_build(prompt: str, model: str, *, image: str | Path | None = None, max_parts: int | None = None, stock: int | None = None,
               out: str | Path = "runs", provider: Provider | None = None, run_dir: Path | None = None,
               max_turns: int = 25, max_output_tokens: int = 250_000, wall_clock: float = 1800,
-              max_cost: float = 3.0, max_total_tokens: int = 1_000_000, max_renders: int = 20) -> dict:
+              max_cost: float = 3.0, max_total_tokens: int = 1_000_000, max_renders: int = 20, call_tokens: int = 32768) -> dict:
     """One whole run: brief, then the build loop. Returns the result dict (also written to result.json)."""
     started = time.time()
     if run_dir is None:
@@ -374,9 +420,11 @@ def run_build(prompt: str, model: str, *, image: str | Path | None = None, max_p
         img = load_image(image)
     write_palette(run_dir / "palette.json", stock=stock)
     provider = provider or make_provider(model)
+    user_cap = max_parts
+    max_parts = max_parts or HARD_CAP
     run = Run(provider, prompt, run_dir, image=img, max_parts=max_parts, stock=stock, max_turns=max_turns,
               max_output_tokens=max_output_tokens, wall_clock=wall_clock, max_cost=max_cost,
-              max_total_tokens=max_total_tokens, max_renders=max_renders, model=model)
+              max_total_tokens=max_total_tokens, max_renders=max_renders, model=model, call_tokens=call_tokens)
     print(f"[{model}] caps: {run.limits_text()}; output tokens {max_output_tokens:,}", file=sys.stderr)
     brief, stop, error = None, "error", ""
     try:
@@ -384,6 +432,8 @@ def run_build(prompt: str, model: str, *, image: str | Path | None = None, max_p
                               deadline=started + wall_clock)
         run.tin, run.tout = bt.input_tokens, bt.output_tokens
         (run_dir / "brief.json").write_text(json.dumps(brief, indent=1))
+        if user_cap is None:  # the cap follows the brief's target unless the caller fixed one
+            run.max_parts = cap_from_brief(brief)
         run._log({"role": "brief", **{k: v for k, v in _jsonable_turn(bt).items() if k != "role"}})
         stop = run.run(brief)
     except ProviderError as e:

@@ -104,17 +104,11 @@ def render_png(mpd: Path, png: Path, *, viewpoint: str = "home", size: int = 100
                cwd=work, expect=png, **kw)
 
 
-def export_pdf(mpd: Path, pdf: Path, *, fade_opacity: int | None = None, work: Path, **kw) -> Result:
-    """Export the step pages. Leave `fade_opacity` None unless you accept a very slow run.
-
-    On this Mac, --fade-steps made LPub3D regenerate its LEGO colour-parts list on every start (10+ minutes, no PDF)
-    and it also writes EnableFadeSteps=true into the shared LPub3D preferences, slowing every later run, even plain
-    renders, until reset. Without it an export takes seconds.
-    """
-    args = ["--process-export", "--export-option", "pdf", "--output-file", str(pdf)]
-    if fade_opacity is not None:
-        args += ["--fade-steps", "--fade-step-opacity", str(fade_opacity)]
-    return run([*args, "--liblego", str(mpd)], cwd=work, expect=pdf, **kw)
+def export_pdf(mpd: Path, pdf: Path, *, work: Path, **kw) -> Result:
+    """Export LPub3D's own step pages. Never passes --fade-steps or --highlight-step: they persist in the shared
+    LPub3D preferences and made every later run, even plain renders, slow until reset."""
+    return run(["--process-export", "--export-option", "pdf", "--output-file", str(pdf), "--liblego", str(mpd)],
+               cwd=work, expect=pdf, **kw)
 
 
 def clean(work: Path) -> None:

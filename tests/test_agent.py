@@ -333,3 +333,75 @@ def test_gemini_deadline_caps_timeout_and_stops_retries(monkeypatch):
 
 def test_estimate_cost_input_multiplier():
     assert estimate_cost("gemini-4-hydrogen", 1_000_000, 1_000_000, 1.25) == 1.5 * 1.25 + 7.5
+
+
+def test_compare_defaults_exclude_carbon_and_argon(tmp_path, monkeypatch):
+    from brickplan import cli
+
+    seen = []
+    monkeypatch.setattr(cli, "run_build", lambda p, m, run_dir, **k: seen.append(m) or run_dir.mkdir(parents=True) or {
+        "model": m, "valid": False, "parts": 0, "turns": 0, "input_tokens": 0, "output_tokens": 0, "seconds": 0,
+        "stop_reason": "x", "est_cost_usd": None})
+    cli.main(["compare", "--prompt", "x", "--out", str(tmp_path)])
+    assert seen == ["gemini-4-hydrogen", "gemini-4-neon"]
+    seen.clear()
+    cli.main(["compare", "--prompt", "x", "--out", str(tmp_path), "--models", "gemini-4-carbon"])
+    assert seen == ["gemini-4-carbon"]
+
+
+# --- building a big script over several calls --------------------------------------------------------------------
+SECT = '''
+from brickagent import Assembly
+from brickplan.kit import put
+
+SECTIONS = []
+def section(f):
+    SECTIONS.append(f); return f
+
+def build():
+    m = Assembly("t")
+    for f in SECTIONS:
+        f(m)
+    return m
+
+@section
+def base(m):
+    put(m, "plate 4x4", 0, 0, 0, color="green")
+'''
+MORE = '''@section
+def tower(m):
+    put(m, "brick 2x2", 1, 1, 1, color="red")
+'''
+
+
+def test_write_build_append_and_edit(tmp_path):
+    r, prov, d = run(tmp_path, call("write_build", code=SECT), call("write_build", code=MORE, mode="append"),
+                     call("write_build", code="color=\"blue\"", mode="edit", old="color=\"red\""),
+                     call("write_build", code="x", mode="edit", old="no such text"),
+                     call("write_build", code="x", mode="edit", old="color="),
+                     call("finish", summary="ok"))
+    texts = tool_texts(d)
+    assert json.loads(texts[0].split("\n[budget")[0])["parts"] == 1
+    assert json.loads(texts[1].split("\n[budget")[0])["parts"] == 2 and "def tower" in (d / "build_02.py").read_text()
+    assert "def base" in (d / "build_02.py").read_text()  # append kept what was there
+    assert 'color="blue"' in (d / "build_03.py").read_text() and 'color="red"' not in (d / "build_03.py").read_text()
+    assert "matches 0 times" in texts[3] and "matches 2 times" in texts[4]  # nothing was run or versioned
+    assert r["versions"] == 3 and r["valid"] and r["parts"] == 2 and (d / "build.py").read_text().count("def tower") == 1
+
+
+def test_append_needs_existing_script_and_big_models_are_told_to_append(tmp_path):
+    r, prov, d = run(tmp_path, call("write_build", code=MORE, mode="append"), call("write_build", code="x", mode="nope"),
+                     max_parts=1100, max_turns=2)
+    texts = tool_texts(d)
+    assert "needs an existing script" in texts[0] and "unknown mode" in texts[1] and r["versions"] == 0
+    first = prov.seen[1][0]["text"]
+    assert "mode 'append'" in first and "SECTIONS" in first
+    r2, prov2, _ = run(tmp_path / "small", call("finish", summary="x"), max_turns=1)
+    assert "SECTIONS" not in prov2.seen[1][0]["text"]
+
+
+def test_max_tokens_nudge_mentions_append(tmp_path):
+    cut = Turn(text="", input_tokens=100, output_tokens=65536, stop_reason="MAX_TOKENS")
+    r, prov, _ = run(tmp_path, cut, call("write_build", code=GOOD), call("finish", summary="ok"))
+    nudge = [m for m in prov.seen[-1] if m["role"] == "user"][-1]["text"]
+    assert "mode 'append'" in nudge and r["valid"]

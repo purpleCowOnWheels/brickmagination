@@ -4,6 +4,7 @@ import json
 import math
 import re
 import sys
+import time
 from collections import Counter
 from dataclasses import dataclass
 from importlib.resources import files
@@ -16,7 +17,7 @@ from brickagent import Placed, catalog
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 from pypdf import PdfReader, PdfWriter
 
-from . import lpub
+from . import lpub, lpub_batch
 
 RENDER = 1600  # side of the square step renders in pixels
 DEFAULT_CAP = 8
@@ -294,6 +295,78 @@ def part_thumbnail(stem: str, color: int, cache: Path, work: Path, timeout: floa
     return Image.open(png).convert("RGB"), seconds
 
 
+def _batch_step_renders(flat, steps, title, camera, work: Path, timeout: float):
+    """Two launches for the whole booklet: the cumulative model per step, and the same model with every step in its
+    own colour, whose change from one step to the next marks the new parts. Returns (renders, masks, seconds)."""
+    n = len(steps)
+    text = emit_mpd(flat, steps, title)
+    cum = work / "steps_cum.mpd"
+    cum.write_text(text)
+    coded = work / "steps_coded.mpd"
+    coded.write_text(lpub_batch.recolour_steps(text))
+    t0 = time.perf_counter()
+    pngs = lpub_batch.render_steps(cum, "cum", n, work=work, args=camera, size=RENDER, timeout=timeout)
+    coded_pngs = lpub_batch.render_steps(coded, "coded", n, work=work, args=camera, size=RENDER, timeout=timeout)
+    seconds = time.perf_counter() - t0
+    renders = [_flatten(p) for p in pngs]
+    masks = lpub_batch.new_part_masks(coded_pngs)
+    news = [None if m is None else _mask_image(m) for m in masks]
+    return renders, news, seconds
+
+
+def _mask_image(mask: Image.Image) -> Image.Image:
+    """The mask as an RGBA picture whose alpha is the mask, the shape fade_old reads."""
+    img = Image.new("RGBA", mask.size, (0, 0, 0, 0))
+    img.putalpha(mask)
+    return img
+
+
+def _single_step_renders(flat, steps, title, camera, work: Path, timeout: float):
+    """One launch per picture: the model up to each step, and each step's parts alone."""
+    renders, news, seconds = [], [], []
+    for n, step in enumerate(steps, 1):
+        mpd = work / f"step_{n}.mpd"
+        mpd.write_text(emit_mpd(flat, steps[:n], title, with_steps=False))
+        png = work / f"step_{n}.png"
+        r = lpub.run(["--liblego", "-i", str(png), "-w", str(RENDER), "-h", str(RENDER), *camera, str(mpd)], cwd=work,
+                     expect=png, timeout=timeout)
+        seconds.append(r.seconds)
+        renders.append(_flatten(png))
+        if n == 1:  # everything is new on the first page
+            news.append(None)
+            continue
+        only = work / f"new_{n}.mpd"
+        only.write_text(emit_mpd(flat, [step], title, with_steps=False))
+        onlypng = work / f"new_{n}.png"
+        seconds[-1] += lpub.run(["--liblego", "-i", str(onlypng), "-w", str(RENDER), "-h", str(RENDER), *camera,
+                                 str(only)], cwd=work, expect=onlypng, timeout=timeout).seconds
+        news.append(Image.open(onlypng).convert("RGBA"))
+    return renders, news, seconds
+
+
+def _prime_thumbnails(flat, steps, cache: Path, work: Path, timeout: float) -> float:
+    """Fill the part cache for every (part, colour) the booklet needs, in a few sheet launches. Seconds spent.
+
+    Anything the sheet cannot produce is left for part_thumbnail to render one at a time."""
+    need = sorted({(flat[i].stem, flat[i].color) for step in steps for i in step.parts})
+    todo = [(s, c) for s, c in need if not (cache / f"{s}_{c}.png").exists()]
+    if not todo:
+        return 0.0
+    t0 = time.perf_counter()
+    try:
+        items = [(s, c, tuple(np.array(v, float) for v in catalog.measure(s))) for s, c in todo]
+        sheet = lpub_batch.thumbnail_sheet(items, work=work, timeout=timeout)
+    except (lpub_batch.BatchError, OSError, KeyError, ValueError) as e:
+        print(f"batch thumbnails failed ({e}); rendering parts one at a time", file=sys.stderr)
+        return time.perf_counter() - t0
+    cache.mkdir(parents=True, exist_ok=True)
+    for (s, c), img in sheet.items():
+        white = Image.new("RGB", img.size, "white")
+        white.paste(img, mask=img.split()[3])
+        white.save(cache / f"{s}_{c}.png")
+    return time.perf_counter() - t0
+
+
 def build_booklet(flat, steps, title: str, cover_png: Path, pdf: Path, out: Path, work: Path, *, angles, timeout: float,
                   size=(1240, 1754)) -> dict:
     """Render each step through LPub3D's fast image path with one fixed camera and compose the pages ourselves.
@@ -303,33 +376,24 @@ def build_booklet(flat, steps, title: str, cover_png: Path, pdf: Path, out: Path
     W, H = size
     camera = fixed_camera(flat, angles)
     timings = {"steps": []}
-    renders, news = [], []
-    for n, step in enumerate(steps, 1):
-        mpd = work / f"step_{n}.mpd"
-        mpd.write_text(emit_mpd(flat, steps[:n], title, with_steps=False))
-        png = work / f"step_{n}.png"
-        r = lpub.run(["--liblego", "-i", str(png), "-w", str(RENDER), "-h", str(RENDER), *camera, str(mpd)], cwd=work,
-                     expect=png, timeout=timeout)
-        timings["steps"].append(r.seconds)
-        renders.append(_flatten(png))
-        if n == 1:  # everything is new on the first page
-            news.append(None)
-            continue
-        only = work / f"new_{n}.mpd"
-        only.write_text(emit_mpd(flat, [step], title, with_steps=False))
-        onlypng = work / f"new_{n}.png"
-        timings["steps"][-1] += lpub.run(["--liblego", "-i", str(onlypng), "-w", str(RENDER), "-h", str(RENDER), *camera,
-                                          str(only)], cwd=work, expect=onlypng, timeout=timeout).seconds
-        news.append(Image.open(onlypng).convert("RGBA"))
+    try:
+        renders, news, batch_seconds = _batch_step_renders(flat, steps, title, camera, work, timeout)
+        timings["steps"] = [batch_seconds]
+        timings["batched"] = True
+    except (lpub_batch.BatchError, OSError) as e:  # wrong picture count or a failed launch: do it one picture at a time
+        print(f"batch render failed ({e}); falling back to one launch per picture", file=sys.stderr)
+        renders, news, timings["steps"] = _single_step_renders(flat, steps, title, camera, work, timeout)
+        timings["batched"] = False
     boxes = [b for b in map(_ink_box, renders) if b]
     pad = 24
     union = (max(min(b[0] for b in boxes) - pad, 0), max(min(b[1] for b in boxes) - pad, 0),
              min(max(b[2] for b in boxes) + pad, RENDER), min(max(b[3] for b in boxes) + pad, RENDER))
 
     cache = out / ".part_cache"
+    timings["parts"] = 0.0
+    timings["parts"] += _prime_thumbnails(flat, steps, cache, work, timeout)
     big, small, label = _font(120, True), _font(30), _font(34, True)
     pages = [Image.open(cover_png).convert("RGB").resize(size)]
-    timings["parts"] = 0.0
     scale = None  # one scale for every step, set from the first page's free area (the strip varies, so use the smallest)
     layouts = []
     for n, step in enumerate(steps, 1):
@@ -366,7 +430,7 @@ def build_booklet(flat, steps, title: str, cover_png: Path, pdf: Path, out: Path
 # ---------------------------------------------------------------- entry point
 
 def make_instructions(model, out_dir, title: str, reference_image=None, *, cap: int = DEFAULT_CAP,
-                      fade_opacity: int | None = None, angles=(30, 45), scale: float | None = None,
+                      angles=(30, 45), scale: float | None = None,
                       views=("home", "front", "back"), timeout: float = 180, keep_work: bool = False,
                       backend: str = "own") -> dict:
     """Build `<out_dir>/<slug>.mpd`, `_cover.png` and `_instructions.pdf` from a checked model.
@@ -401,7 +465,7 @@ def make_instructions(model, out_dir, title: str, reference_image=None, *, cap: 
         timings.update({"step_renders": booklet["steps"], "part_thumbnails": booklet["parts"]})
         pages = booklet["total_pages"]
     else:  # LPub3D's own exporter; never pass fade flags (they persist in the user's LPub3D preferences)
-        timings["pdf"] = lpub.export_pdf(stepped, pdf, fade_opacity=fade_opacity, work=work, timeout=timeout).seconds
+        timings["pdf"] = lpub.export_pdf(stepped, pdf, work=work, timeout=timeout).seconds
         page = PdfReader(str(pdf)).pages[0].mediabox
         compose_cover(title, pngs, parts_list(flat), cover, reference=ref,
                       size=(1240, round(1240 * float(page.height) / float(page.width))))

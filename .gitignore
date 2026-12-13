@@ -8,3 +8,4 @@ output/
 .env
 .env.*
 log.out
+scratch_batch/

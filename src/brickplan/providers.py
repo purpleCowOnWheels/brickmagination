@@ -93,7 +93,7 @@ def _inline(mime: str, data: bytes) -> dict:
 
 class Gemini:
     def __init__(self, model: str, api_key: str | None = None, *, thinking_level: str | None = None,
-                 timeout: float = 600, retries: int = 3):
+                 timeout: float = 900, retries: int = 3):
         self.model = model
         self._key = api_key or load_key()
         self.thinking_level = thinking_level

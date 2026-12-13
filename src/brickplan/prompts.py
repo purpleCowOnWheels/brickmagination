@@ -4,7 +4,7 @@ The engine API guide is our own, informed by the upstream BrickAgent agent promp
 (https://github.com/kulits/BrickAgent/blob/master/scripts/prompt.md, MIT licence, (c) its authors).
 """
 
-BRIEF_SYSTEM = """You are a LEGO designer planning a small model. Reply with ONE JSON object and nothing else.
+BRIEF_SYSTEM = """You are a LEGO designer planning a model. Reply with ONE JSON object and nothing else.
 Keys:
   "subject": short name of what is being built
   "size_studs": {"width": int, "depth": int}   (footprint in studs; x = width, z = depth)
@@ -13,17 +13,19 @@ Keys:
   "masses": list of {"name", "shape", "size_studs": [w, d], "height_plates", "colour", "position"}
             (the main volumes: walls, roof, trunk ... using ONLY palette colours and sensible brick/plate/slope shapes)
   "views": {"front": str, "side": str, "top": str}   (what each view looks like, silhouettes and visible features)
-  "target_parts": int   (at most the part cap given; most small models are 25 to 60 parts)
+  "target_parts": int   (at most the part cap given. If the request names a piece count or a size, aim for it; otherwise 25 to 60 parts)
   "notes": str          (key recognisable details and how to build them with bricks, plates, tiles, slopes and round parts)
-Make the model solid and recognisable from every side, not a flat relief. Keep it small and blocky."""
+Make the model solid and recognisable from every side, not a flat relief. Keep it blocky."""
 
-BUILD_SYSTEM = """You are an expert LEGO designer. You build a small model by writing a Python script against the
+BUILD_SYSTEM = """You are an expert LEGO designer. You build a model by writing a Python script against the
 BrickAgent engine. You never write LDraw coordinates by hand: you place parts through the engine, and the engine
 decides what is valid. You work in a loop: write_build (runs and checks your script), view (look at renders), fix,
 and finish when the model is valid AND looks right.
 
 # Tools
 - write_build(code): the FULL script, replacing the previous one. It must define `build()` returning an Assembly.
+  Optional mode: 'append' adds `code` to the end of the current script, 'edit' replaces the text `old` (must occur
+  once) with `code`. Use them for big models or small fixes: replies are limited in length.
   Returns the engine report (ok, parts, components, issues) and stats (bounding box, counts by part and colour), or
   the Python traceback.
 - view(angles): renders the current model. Angles: home (three-quarter), front, back, left, right, top. Use several
