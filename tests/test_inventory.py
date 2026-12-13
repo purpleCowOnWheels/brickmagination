@@ -1,5 +1,6 @@
 """Inventory from your own sets. Offline: the "Rebrickable responses" are a small synthetic fixture written to a cache folder."""
 
+import os
 import json
 import subprocess
 import sys
@@ -176,7 +177,7 @@ def test_outputs_summary_and_dropped_list(tmp_path, cache):
 # ------------------------------------------------------------------------------ the palette file is the engine's palette
 def engine(tmp_path, palette_path, body):
     code = "import brickagent as ba\n" + textwrap.dedent(body)
-    env = {"BRICKAGENT_SET": str(palette_path), "PATH": "/usr/bin:/bin"}
+    env = {**os.environ, "BRICKAGENT_SET": str(palette_path)}
     return subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, cwd=tmp_path)
 
 
