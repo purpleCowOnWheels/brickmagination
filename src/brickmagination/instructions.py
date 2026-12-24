@@ -19,6 +19,7 @@ from pypdf import PdfReader, PdfWriter
 
 from . import lpub, lpub_batch
 from .progress import say, seconds
+from .layouts import DEFAULT_STEPS_PER_PAGE, LAYOUTS
 
 RENDER = 1600  # side of the square step renders in pixels
 DEFAULT_CAP = 8
@@ -372,10 +373,11 @@ def _prime_thumbnails(flat, steps, cache: Path, work: Path, timeout: float) -> f
 
 
 def build_booklet(flat, steps, title: str, cover_png: Path, pdf: Path, out: Path, work: Path, *, angles, timeout: float,
-                  size=(1240, 1754)) -> dict:
+                  size=(1240, 1754), steps_per_page: int = DEFAULT_STEPS_PER_PAGE) -> dict:
     """Render each step through LPub3D's fast image path with one fixed camera and compose the pages ourselves.
 
     Parts from earlier steps are washed toward white; the parts added in this step keep their true colour.
+    `steps_per_page` picks the grid (see LAYOUTS); a parts-by-colour inventory closes the booklet.
     """
     W, H = size
     camera = fixed_camera(flat, angles)
@@ -397,44 +399,124 @@ def build_booklet(flat, steps, title: str, cover_png: Path, pdf: Path, out: Path
              min(max(b[2] for b in boxes) + pad, RENDER), min(max(b[3] for b in boxes) + pad, RENDER))
 
     cache = out / ".part_cache"
-    timings["parts"] = 0.0
-    timings["parts"] += _prime_thumbnails(flat, steps, cache, work, timeout)
-    big, small, label = _font(120, True), _font(30), _font(34, True)
+    timings["parts"] = _prime_thumbnails(flat, steps, cache, work, timeout)
+
+    def thumbnail(stem: str, color: int) -> Image.Image:
+        img, secs = part_thumbnail(stem, color, cache, work, timeout)
+        timings["parts"] += secs
+        return img
+
+    cols, grid_rows, number_px, cell, row_h, count_px = LAYOUTS[steps_per_page]
+    margin, foot = 40, 70
+    panel_w, panel_h = (W - 2 * margin) // cols, (H - margin - foot) // grid_rows
+    strip_x = number_px * 3 // 2 + 30  # the parts box starts right of the step number
+    per_row = (panel_w - strip_x - 16) // cell
+    kinds = [Counter((flat[i].stem, flat[i].color) for i in step.parts) for step in steps]
+    strip_rows = [-(-len(k) // per_row) for k in kinds]
+    # one scale for every step, from the smallest free area (the parts box varies by step)
+    free = panel_h - (16 + max(strip_rows) * row_h + 24)
+    scale = min((panel_w - 30) / (union[2] - union[0]), free / (union[3] - union[1]))
+
+    number, small, label = _font(number_px, True), _font(30), _font(count_px, True)
     pages = [Image.open(cover_png).convert("RGB").resize(size)]
-    layouts = []
-    for n, step in enumerate(steps, 1):
-        kinds = Counter((flat[i].stem, flat[i].color) for i in step.parts)
-        layouts.append((kinds, -(-len(kinds) // ((W - 260 - 60) // 200))))
-    free = min(H - (50 + rows * 240 + 20) - 100 for _, rows in layouts)
-    # one scale for every step, from the smallest free area (the parts strip varies by step)
-    scale = min((W - 120) / (union[2] - union[0]), free / (union[3] - union[1]))
-    say("instructions", f"laying out {len(steps) + 1} pages...")
-    for n, (step, render) in enumerate(zip(steps, renders), 1):
-        parts_in_step, rows = layouts[n - 1]
-        say("instructions", f"  page {n + 1}/{len(steps) + 1} (step {n})")
+    say("instructions", f"laying out {len(steps)} steps, {steps_per_page} per page...")
+
+    def new_page() -> tuple[Image.Image, ImageDraw.ImageDraw]:
         page = Image.new("RGB", size, "white")
-        d = ImageDraw.Draw(page)
-        d.text((60, 40), str(n), font=big, fill="#1a1a1a")
-        x0, y, cell = 260, 50, 200
-        per_row = (W - x0 - 60) // cell
-        d.rectangle((x0 - 20, y - 20, W - 40, y + rows * (cell + 40) - 10), outline="#333333", width=4)
-        for k, ((stem, color), count) in enumerate(sorted(parts_in_step.items())):
-            thumb, secs = part_thumbnail(stem, color, cache, work, timeout)
-            timings["parts"] += secs
-            thumb.thumbnail((cell - 40, cell - 70))
-            cx, cy = x0 + (k % per_row) * cell, y + (k // per_row) * (cell + 40)
-            page.paste(thumb, (cx + (cell - 40 - thumb.width) // 2, cy + (cell - 70 - thumb.height) // 2))
-            d.text((cx + 10, cy + cell - 66), f"{count}x", font=label, fill="#1a1a1a")
-        top = y + rows * (cell + 40) + 20
-        view = fade_old(render, news[n - 1]).crop(union)
-        view = view.resize((round(view.width * scale), round(view.height * scale)), Image.LANCZOS)
-        page.paste(view, ((W - view.width) // 2, top + (H - top - 100 - view.height) // 2))
-        d.text((W - 90, H - 70), str(n + 1), font=small, fill="#555555")
+        draw = ImageDraw.Draw(page)
+        draw.text((W - 90, H - 55), str(len(pages) + 1), font=small, fill="#555555")
         pages.append(page)
+        return page, draw
+
+    for i, (step, render) in enumerate(zip(steps, renders)):
+        slot = i % steps_per_page
+        if slot == 0:
+            page, d = new_page()
+        say("instructions", f"  page {len(pages)} (step {i + 1}/{len(steps)})")
+        x, y = margin + (slot % cols) * panel_w, margin + (slot // cols) * panel_h
+        if steps_per_page > 1:
+            d.rectangle((x, y, x + panel_w, y + panel_h), outline="#999999", width=2)
+        d.text((x + 16, y + 10), str(i + 1), font=number, fill="#1a1a1a")
+        bottom = y + 16 + strip_rows[i] * row_h
+        d.rectangle((x + strip_x - 8, y + 12, x + panel_w - 12, bottom), outline="#333333", width=3)
+        for k, ((stem, color), count) in enumerate(sorted(kinds[i].items())):
+            thumb = thumbnail(stem, color)
+            thumb.thumbnail((cell - 16, row_h - count_px - 18))
+            cx, cy = x + strip_x + (k % per_row) * cell, y + 18 + (k // per_row) * row_h
+            page.paste(thumb, (cx + (cell - 16 - thumb.width) // 2, cy + (row_h - count_px - 18 - thumb.height) // 2))
+            d.text((cx + 6, cy + row_h - count_px - 14), f"{count}x", font=label, fill="#1a1a1a")
+        view = fade_old(render, news[i]).crop(union)
+        view = view.resize((round(view.width * scale), round(view.height * scale)), Image.LANCZOS)
+        page.paste(view, (x + (panel_w - view.width) // 2, bottom + (y + panel_h - bottom - view.height) // 2))
+
+    _parts_pages(flat, thumbnail, new_page, size)
+
     say("instructions", f"writing {pdf.name}...")
     pages[0].save(pdf, "PDF", resolution=150, save_all=True, append_images=pages[1:])
     timings["total_pages"] = len(pages)
     return timings
+
+
+def parts_by_size(flat) -> list[tuple[str, str, list[tuple[int, int]]]]:
+    """(part name, part stem, [(colour code, count), ...]) for every distinct part, colours most numerous first."""
+    counts: dict[str, Counter] = {}
+    for p in flat:
+        counts.setdefault(p.stem, Counter())[p.color] += 1
+    return sorted((brickagent.name(stem), stem, sorted(c.items(), key=lambda r: (-r[1], colour_name(r[0]))))
+                  for stem, c in counts.items())
+
+
+def _parts_pages(flat, thumbnail, new_page, size) -> None:
+    """The closing inventory: one block per part size, one row per colour, in two columns, over as many pages as needed."""
+    W, H = size
+    top, bottom, margin = 170, H - 90, 60
+    col_w, head_h, row_h = (W - 2 * margin) // 2, 90, 42
+    title, head, font = _font(56, True), _font(32, True), _font(28)
+    page = d = None
+    col, y = 0, bottom  # forces the first page
+
+    def start_page():
+        nonlocal page, d
+        page, d = new_page()
+        d.text((margin, 60), f"All parts ({len(flat)})", font=title, fill="#1a1a1a")
+
+    def header(name: str, stem: str, color: int, x: int, y: int) -> None:
+        thumb = thumbnail(stem, color)
+        thumb.thumbnail((90, head_h - 20))
+        page.paste(thumb, (x, y + (head_h - 14 - thumb.height) // 2))
+        text = name
+        while d.textlength(text, font=head) > col_w - 130:
+            text = text.rstrip(".")[:-4].rstrip() + "..."
+        d.text((x + 100, y + 20), text, font=head, fill="#1a1a1a")
+        d.line((x, y + head_h - 8, x + col_w - 30, y + head_h - 8), fill="#333333", width=3)
+
+    def next_column():
+        nonlocal col, y
+        col = col + 1 if page is not None else 2
+        if col > 1:
+            start_page()
+            col = 0
+        y = top
+
+    for name, stem, colours in parts_by_size(flat):
+        # keep a block together when it fits in a column; a longer one carries over under a repeated header
+        need = head_h + len(colours) * row_h
+        if y + min(need, bottom - top) > bottom:
+            next_column()
+        header(name, stem, colours[0][0], margin + col * col_w, y)
+        y += head_h
+        for color, count in colours:
+            if y + row_h > bottom:
+                next_column()
+                header(f"{name} (cont.)", stem, colours[0][0], margin + col * col_w, y)
+                y += head_h
+            x = margin + col * col_w
+            d.rectangle((x + 10, y + 4, x + 38, y + 32), fill=colour_hex(color), outline="#333333")
+            d.text((x + 56, y + 3), colour_name(color), font=font, fill="#1a1a1a")
+            qty = f"{count}x"
+            d.text((x + col_w - 40 - d.textlength(qty, font=font), y + 3), qty, font=font, fill="#1a1a1a")
+            y += row_h
+        y += 24
 
 
 # ---------------------------------------------------------------- entry point
@@ -442,11 +524,13 @@ def build_booklet(flat, steps, title: str, cover_png: Path, pdf: Path, out: Path
 def make_instructions(model, out_dir, title: str, reference_image=None, *, cap: int = DEFAULT_CAP,
                       angles=(30, 45), scale: float | None = None,
                       views=("home", "front", "back"), timeout: float = 180, keep_work: bool = False,
-                      backend: str = "own") -> dict:
+                      backend: str = "own", steps_per_page: int = DEFAULT_STEPS_PER_PAGE) -> dict:
     """Build `<out_dir>/<slug>.mpd`, `_cover.png` and `_instructions.pdf` from a checked model.
 
     Returns the paths plus the step count, page count and LPub3D timings in seconds.
     """
+    if steps_per_page not in LAYOUTS:
+        raise ValueError(f"steps_per_page must be one of {', '.join(map(str, LAYOUTS))}, not {steps_per_page}")
     out = Path(out_dir).resolve()
     out.mkdir(parents=True, exist_ok=True)
     slug = re.sub(r"[^a-zA-Z0-9]+", "_", title).strip("_").lower() or "model"
@@ -473,7 +557,8 @@ def make_instructions(model, out_dir, title: str, reference_image=None, *, cap: 
     ref = Path(reference_image) if reference_image else None
     if backend == "own":
         compose_cover(title, pngs, parts_list(flat), cover, reference=ref)
-        booklet = build_booklet(flat, steps, title, cover, pdf, out, work, angles=angles, timeout=timeout)
+        booklet = build_booklet(flat, steps, title, cover, pdf, out, work, angles=angles, timeout=timeout,
+                                steps_per_page=steps_per_page)
         timings.update({"step_renders": booklet["steps"], "part_thumbnails": booklet["parts"]})
         pages = booklet["total_pages"]
     else:  # LPub3D's own exporter; never pass fade flags (they persist in the user's LPub3D preferences)

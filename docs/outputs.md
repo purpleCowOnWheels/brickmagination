@@ -10,7 +10,7 @@ Finished booklets from real runs, with their piece counts, costs and times, are 
 
 ```
 runs/20261212-110907-a-small-yellow-duck-gemini-4-hydrogen/
-├── small_yellow_duck_instructions.pdf   BUILDER: the step-by-step booklet (cover with three views, parts list, one page per step)
+├── small_yellow_duck_instructions.pdf   BUILDER: the step-by-step booklet (cover with three views and parts list, four steps per page, all parts by colour at the end)
 ├── small_yellow_duck.mpd                BUILDER: the model with steps, open it in LDraw/LPub3D/Studio-style viewers
 ├── small_yellow_duck_cover.png          the cover image alone (the reference image goes here if you gave one)
 ├── final_home.png                       render of the final model, three-quarter view

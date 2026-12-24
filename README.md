@@ -299,7 +299,7 @@ Ten real runs with pictures, PDFs and build scripts are in [examples/](examples/
    engine; the model reads the verdict, looks at renders, fixes and finishes. Budgets are shown to it on every turn.
 3. **Review and refine (optional).** Plain code measures the build; the model revises, and a revision is kept only if it is valid
    and scores improve.
-4. **Instructions.** Steps are ordered bottom-up, LPub3D renders each page, and a cover and parts list are added.
+4. **Instructions.** Steps are ordered bottom-up, LPub3D renders each step, and a cover is added, with a list of all parts by size and colour at the end. `--steps-per-page` (on `run`, `instructions` and `run-modules`) takes 1, 2, 4, 6 or 8; the default is 4.
 
 More in [docs/architecture.md](docs/architecture.md).
 

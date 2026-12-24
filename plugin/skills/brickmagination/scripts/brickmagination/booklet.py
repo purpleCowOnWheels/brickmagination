@@ -14,6 +14,7 @@ import time
 from pathlib import Path
 
 from .engine import NONCE_PRELUDE, NONCE_VAR, new_marker, report_from, scrubbed_env
+from .layouts import DEFAULT_STEPS_PER_PAGE
 from .palette import write_palette
 from .progress import CHILD_ENV, progress, relay, seconds
 
@@ -23,10 +24,10 @@ import json, runpy, sys
 from pathlib import Path
 import brickagent
 from brickmagination.instructions import make_instructions
-script, out, title, ref = sys.argv[1:5]
+script, out, title, ref, per_page = sys.argv[1:6]
 model = runpy.run_path(script, run_name="build_script")["build"]()
 brickagent.check(model)
-info = make_instructions(model, out, title, ref or None)
+info = make_instructions(model, out, title, ref or None, steps_per_page=int(per_page))
 print("{_MARK}" + _NONCE + ":" + json.dumps({{k: str(v) if isinstance(v, Path) else v for k, v in info.items()}}))
 """
 
@@ -41,7 +42,7 @@ def resolve_run(path: str | Path) -> Path:
 
 
 def make_booklet(run: str | Path, title: str | None = None, reference: str | Path | None = None,
-                 timeout: float = 3600) -> dict:
+                 timeout: float = 3600, steps_per_page: int = DEFAULT_STEPS_PER_PAGE) -> dict:
     d = resolve_run(run)
     if not (d / "palette.json").exists():
         write_palette(d / "palette.json")
@@ -68,7 +69,8 @@ def make_booklet(run: str | Path, title: str | None = None, reference: str | Pat
     started = time.time()
     # -I: the run folder is the cwd and holds model-written files; isolated mode keeps it (and PYTHON* variables) off sys.path
     code, stdout, stderr, timed_out = _run_streaming(
-        [sys.executable, "-I", "-c", _RUNNER, str(d / "build.py"), str(d), title[:60], str(reference or "")],
+        [sys.executable, "-I", "-c", _RUNNER, str(d / "build.py"), str(d), title[:60], str(reference or ""),
+         str(steps_per_page)],
         cwd=d, env=env, timeout=timeout)
     err = "\n".join(ln for ln in stderr.splitlines() if not ln.startswith("pybullet"))
     if timed_out:

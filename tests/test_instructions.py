@@ -109,7 +109,22 @@ def test_pdf_end_to_end(tmp_path):
     info = make_instructions(model, tmp_path, "Test Tiny", views=("home",))
     assert info["pdf"].exists() and info["cover"].exists()
     assert info["pages"] == len(PdfReader(str(info["pdf"])).pages)
-    assert info["pages"] == info["steps"] + 1 >= 3  # cover plus one page per step
+    assert info["pages"] == 3  # cover, up to four steps, parts list
+
+
+def test_parts_by_size_groups_colours():
+    from brickagent import Assembly, move
+    from brickmagination.instructions import parts_by_size
+    model = Assembly("t")
+    for x, color in ((0, "red"), (80, "red"), (160, "white")):
+        model.add("brick 2x2", pose=move(x, 0, 0), color=color)
+    [(name, _, colours)] = parts_by_size(order_steps(model)[0])
+    assert name == "brick 2x2" and [n for _, n in colours] == [2, 1]
+
+
+def test_rejects_unknown_steps_per_page(tmp_path):
+    with pytest.raises(ValueError):
+        make_instructions(house(), tmp_path, "t", steps_per_page=3)
 
 
 # ---------------------------------------------------------------- batched renders
