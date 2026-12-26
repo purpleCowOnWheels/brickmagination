@@ -63,6 +63,7 @@ class _State:
     views: int = 0
     best: dict | None = None    # last VALID build: {version, script, mpd, report}; kept if the run is cut short
     log: list = field(default_factory=list)
+    warned: bool = False  # finish has already pushed back once on weak joints
 
 
 def _clip(s: str, n: int) -> str:
@@ -139,6 +140,8 @@ class Run:
                 all_issues = [*issues, over]
             else:
                 all_issues = list(issues)
+            if rep.get("warnings"):
+                out["warnings"] = rep["warnings"]
             out["stats"] = rep["stats"]
             if is_valid(rep, self.max_parts):
                 s.best = {"version": n, "script": code, "mpd": mpd, "report": rep}
@@ -225,6 +228,10 @@ class Run:
             return f"the build has {r['components']} connected pieces; it must be one."
         if r["parts"] > self.max_parts:
             return f"the build has {r['parts']} parts, over the cap of {self.max_parts}."
+        if r.get("warnings") and not self.s.warned:  # ask once, then take the model's judgement
+            self.s.warned = True
+            return ("the build is valid but has weak joints. Strengthen them, or call finish again to accept it as it is:\n"
+                    + "\n".join(_clip(w, 400) for w in r["warnings"]))
         return None
 
     # -- budget --

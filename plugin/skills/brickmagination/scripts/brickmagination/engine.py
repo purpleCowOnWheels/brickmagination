@@ -15,6 +15,8 @@ from pathlib import Path
 
 import brickagent as ba
 
+from .joints import SHOWN, weak_joints
+
 
 @dataclass
 class Report:
@@ -22,13 +24,14 @@ class Report:
     parts: int
     components: int
     issues: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)  # weak joints: worth fixing, never make a build invalid
 
     def to_dict(self) -> dict:
         return asdict(self)
 
     def __str__(self) -> str:
         head = f"{'OK' if self.ok else 'FAILED'}: {self.parts} parts, {self.components} connected component(s)"
-        return "\n".join([head, *self.issues])
+        return "\n".join([head, *self.issues, *self.warnings])
 
 
 def _label(i: int, p) -> str:
@@ -49,7 +52,8 @@ def validate(model, *, require_single_component: bool = True) -> Report:
             ba.check(model)
     except ValueError as e:
         issues += str(e).splitlines()
-    comps = [sorted(c) for c in ba.connections(model).components] if flat else []
+    graph = ba.connections(model) if flat else None
+    comps = [sorted(c) for c in graph.components] if flat else []
     if require_single_component and len(comps) > 1:
         comps.sort(key=lambda c: (-len(c), c[0]))
         main = comps[0]
@@ -61,7 +65,19 @@ def validate(model, *, require_single_component: bool = True) -> Report:
         for c in comps[1:]:
             issues.append(f"stray component of {len(c)} part(s): " + "; ".join(_label(i, flat[i]) for i in c[:8])
                           + (f"; and {len(c) - 8} more" if len(c) > 8 else ""))
-    return Report(not issues, len(flat), len(comps), issues)
+    warnings = [] if issues or not flat else _joint_warnings(graph, flat)
+    return Report(not issues, len(flat), len(comps), issues, warnings)
+
+
+def _joint_warnings(graph, flat) -> list[str]:
+    out = []
+    for j in weak_joints(graph)[:SHOWN]:
+        x, y, z = j["at"]
+        examples = "; ".join(_label(i, flat[i]) for i in j["parts"][:4])
+        out.append(f"weak joint: {len(j['parts'])} part(s), {j['grams']} g, hang on {j['studs']} stud(s) around "
+                   f"({x}, {y}, {z}) LDU and would likely break off when handled. Add a second attachment well apart "
+                   f"from the first, or run a plate deeper across the joint. Parts beyond it include: {examples}")
+    return out
 
 
 def stats(model) -> dict:

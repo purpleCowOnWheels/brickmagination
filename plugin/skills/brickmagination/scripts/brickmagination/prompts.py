@@ -39,6 +39,8 @@ and finish when the model is valid AND looks right.
 - No two parts may overlap. Every part must be connected to the rest through studs (one connected piece, no loose
   parts, nothing floating, no part merely resting on a smooth tile). Tiles have no studs: nothing can attach on top.
 - The whole thing must stand under gravity. Heavy overhangs fall; support them.
+- It must also survive being picked up. Anything big or far-reaching (arm, wing, shield, tail) needs two separated
+  attachment points or a plate running deep into the body; a small detail may sit on one stud.
 - Stay within the part cap.
 - The script may import only brickagent, brickmagination.kit, math, itertools, functools, random, dataclasses, typing and
   collections. It may not use open, exec, eval, os, sys, subprocess, getattr, inspect, write, view, get_type_hints or dunder attributes
