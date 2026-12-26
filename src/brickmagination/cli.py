@@ -10,6 +10,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .agent import run_build, slugify
+from .layouts import DEFAULT_STEPS_PER_PAGE, LAYOUTS
 from .progress import progress
 from .providers import safe_model
 
@@ -50,7 +51,12 @@ def write_comparison(folder: Path, prompt: str, results: list[dict]) -> None:
     (folder / "comparison.md").write_text("\n".join(lines) + "\n")
 
 
-def add_instructions(r: dict, out: Path) -> dict:
+def add_steps_per_page(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--steps-per-page", type=int, choices=tuple(LAYOUTS), default=DEFAULT_STEPS_PER_PAGE,
+                   help="instruction steps on each PDF page (default: %(default)s)")
+
+
+def add_instructions(r: dict, out: Path, steps_per_page: int = DEFAULT_STEPS_PER_PAGE) -> dict:
     """After a valid build, make the PDF in the run folder and record it in result.json."""
     from .booklet import make_booklet
 
@@ -60,7 +66,7 @@ def add_instructions(r: dict, out: Path) -> dict:
     else:
         try:
             t = time.time()
-            info = make_booklet(d)
+            info = make_booklet(d, steps_per_page=steps_per_page)
             r["instructions"] = {"pdf": info["pdf"], "pages": info["pages"], "steps": info["steps"],
                                  "seconds": round(time.time() - t, 1)}
         except Exception as e:  # keep the build result even if the booklet fails
@@ -105,6 +111,8 @@ def _main(argv: list[str] | None = None) -> int:
         p.add_argument("--max-total-tokens", type=int, default=1_000_000,
                        help="token cap per run, used instead of --max-cost for models with no known price")
         p.add_argument("--max-renders", "--max-views", dest="max_renders", type=int, default=20, help="view() render calls per run")
+        if name == "run":
+            add_steps_per_page(p)
         if name in ("build", "run"):
             p.add_argument("--model", default=DEFAULT_MODEL, help="provider:model, e.g. anthropic:claude-opus-5-5, or a bare gemini-*/claude-*/gpt-* name "
                                                            "(default: %(default)s, needs a paid Gemini key; see docs/models.md)")
@@ -119,6 +127,7 @@ def _main(argv: list[str] | None = None) -> int:
     ip.add_argument("path", help="run folder, or its build.py / model.mpd")
     ip.add_argument("--title")
     ip.add_argument("--image", help="reference image for the cover (default: the run's reference.*)")
+    add_steps_per_page(ip)
     rp = sub.add_parser("refine", help="review rounds on a finished run folder: model revises, kept only if scores improve")
     rp.add_argument("run_dir")
     rp.add_argument("--model", help="default: the run's own model (result.json)")
@@ -139,6 +148,8 @@ def _main(argv: list[str] | None = None) -> int:
     mp.add_argument("--palette", default=None, metavar="FILE|mine", help="use only the bricks in this palette.json (made by `bmag inventory`); `mine` means inventory/palette.json. --stock still caps each part and colour")
     mp.add_argument("--out", default="runs")
     mp.add_argument("--no-instructions", action="store_true", help="skip the PDF")
+    add_steps_per_page(mp)
+
     from .progress import ENV_VAR, LEVELS, set_level
 
     for p in sub.choices.values():
@@ -170,7 +181,7 @@ def _main(argv: list[str] | None = None) -> int:
         r = run_modules(a.prompt, a.model, max_parts=a.max_parts, max_cost=a.max_cost, out=a.out, stock=a.stock, palette=a.palette,
                         max_turns=a.max_turns)
         if not a.no_instructions:
-            r = add_instructions(r, Path(a.out))
+            r = add_instructions(r, Path(a.out), a.steps_per_page)
         print(json.dumps(r, indent=1, default=str))
         return 0 if r["valid"] else 1
     if a.cmd == "refine":
@@ -184,7 +195,7 @@ def _main(argv: list[str] | None = None) -> int:
     if a.cmd == "instructions":
         from .booklet import make_booklet
 
-        info = make_booklet(a.path, a.title, a.image)
+        info = make_booklet(a.path, a.title, a.image, steps_per_page=a.steps_per_page)
         print(json.dumps(info, indent=1))
         return 0
     a.prompt = a.prompt or a.prompt_pos
@@ -197,7 +208,7 @@ def _main(argv: list[str] | None = None) -> int:
     if a.cmd in ("build", "run"):
         r = run_build(a.prompt, a.model, out=a.out, **kw)
         if a.cmd == "run":
-            r = add_instructions(r, Path(a.out))
+            r = add_instructions(r, Path(a.out), a.steps_per_page)
         print(json.dumps(r, indent=1, default=str))
         return 0 if r["valid"] else 1
     folder = Path(a.out) / f"{datetime.now():%Y%m%d-%H%M%S}-compare-{slugify(a.prompt or 'image')}"

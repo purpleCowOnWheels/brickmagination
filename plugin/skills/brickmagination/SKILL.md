@@ -93,7 +93,8 @@ bmag instructions RUN
 
 `finish` checks `build.py` again and is refused (exit 1, with the report) unless it is valid. Then it writes `model.mpd`,
 `final_home.png` and `result.json`. `instructions` makes `<subject>_instructions.pdf` in RUN, with steps ordered bottom-up, a
-cover and a parts list. A big model takes a few minutes.
+cover and a parts list, and all parts by size and colour at the end. It puts 4 steps on a page; `--steps-per-page` takes 1, 2,
+4, 6 or 8. A big model takes a few minutes.
 
 Optional: `bmag review RUN` prints measured scores (symmetry, depth, proportions, holes, strays). Treat them as hints for a
 revision. Keep a revision only if it is still valid and looks better.

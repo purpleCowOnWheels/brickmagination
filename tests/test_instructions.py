@@ -109,7 +109,74 @@ def test_pdf_end_to_end(tmp_path):
     info = make_instructions(model, tmp_path, "Test Tiny", views=("home",))
     assert info["pdf"].exists() and info["cover"].exists()
     assert info["pages"] == len(PdfReader(str(info["pdf"])).pages)
-    assert info["pages"] == info["steps"] + 1 >= 3  # cover plus one page per step
+    assert info["pages"] == 3  # cover, up to four steps, parts list
+
+
+def test_parts_by_size_groups_colours():
+    from brickagent import Assembly, move
+    from brickmagination.instructions import parts_by_size
+    model = Assembly("t")
+    for x, color in ((0, "red"), (80, "red"), (160, "white")):
+        model.add("brick 2x2", pose=move(x, 0, 0), color=color)
+    [(name, _, colours)] = parts_by_size(order_steps(model)[0])
+    assert name == "brick 2x2" and [n for _, n in colours] == [2, 1]
+
+
+def test_rejects_unknown_steps_per_page(tmp_path):
+    with pytest.raises(ValueError):
+        make_instructions(house(), tmp_path, "t", steps_per_page=3)
+
+
+def _fake_renders(monkeypatch):
+    """Stand in for LPub3D so page layout is tested where it is not installed."""
+    from PIL import Image
+    from brickmagination import instructions
+
+    def step_renders(flat, steps, *a):
+        img = Image.new("RGB", (instructions.RENDER, instructions.RENDER), "white")
+        img.paste((200, 0, 0), (400, 400, 1200, 1200))
+        return [img] * len(steps), [None] * len(steps), 0.0
+
+    monkeypatch.setattr(instructions, "_batch_step_renders", step_renders)
+    monkeypatch.setattr(instructions, "_prime_thumbnails", lambda *a: 0.0)
+    monkeypatch.setattr(instructions, "part_thumbnail", lambda *a: (Image.new("RGB", (80, 60), "red"), 0.0))
+    return instructions
+
+
+@pytest.mark.parametrize("per_page", [1, 2, 4, 6, 8])
+def test_every_layout_pages_the_steps(monkeypatch, tmp_path, per_page):
+    from PIL import Image
+    instructions = _fake_renders(monkeypatch)
+    flat, steps = order_steps(house())
+    Image.new("RGB", (10, 10), "white").save(tmp_path / "c.png")
+    instructions.build_booklet(flat, steps, "t", tmp_path / "c.png", tmp_path / "o.pdf", tmp_path, tmp_path,
+                               angles=(30, 45), timeout=5, steps_per_page=per_page)
+    parts_pages = 0
+
+    def count_page():
+        nonlocal parts_pages
+        parts_pages += 1
+        page = Image.new("RGB", (1240, 1754), "white")
+        return page, instructions.ImageDraw.Draw(page)
+
+    instructions._parts_pages(flat, lambda *a: Image.new("RGB", (80, 60)), count_page, (1240, 1754))
+    assert len(PdfReader(str(tmp_path / "o.pdf")).pages) == 1 + -(-len(steps) // per_page) + parts_pages
+
+
+def test_long_parts_list_runs_over_pages(monkeypatch):
+    from PIL import Image
+    from brickmagination import instructions
+    blocks = [(f"part {n}", f"p{n}", [(1, 1), (4, 2)]) for n in range(30)]
+    blocks.append(("tall", "tall", [(1, 1)] * 80))  # longer than one column
+    monkeypatch.setattr(instructions, "parts_by_size", lambda flat: blocks)
+    pages = []
+
+    def new_page():
+        pages.append(Image.new("RGB", (1240, 1754), "white"))
+        return pages[-1], instructions.ImageDraw.Draw(pages[-1])
+
+    instructions._parts_pages([], lambda *a: Image.new("RGB", (80, 60)), new_page, (1240, 1754))
+    assert len(pages) >= 3
 
 
 # ---------------------------------------------------------------- batched renders

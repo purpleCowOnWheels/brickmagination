@@ -32,6 +32,7 @@ from pathlib import Path
 
 from .buildtools import ANGLES, cap_from_brief, is_valid, render, sheet, slugify
 from .engine import run_build_script
+from .layouts import DEFAULT_STEPS_PER_PAGE, LAYOUTS
 from .palette import palette_for, pieces_available, summary, write_palette_data
 
 STATE = "skill_state.json"  # version counter, last report and last valid version; lives in the run folder
@@ -211,6 +212,8 @@ def main(argv: list[str] | None = None, prog: str = "bmag.py") -> int:
     p = sub.add_parser("instructions", help="make the instructions PDF from a finished run")
     p.add_argument("run_dir")
     p.add_argument("--title")
+    p.add_argument("--steps-per-page", type=int, choices=tuple(LAYOUTS), default=DEFAULT_STEPS_PER_PAGE,
+                   help="instruction steps on each PDF page (default: %(default)s)")
     p = sub.add_parser("review", help="measured review of a build; no model call")
     p.add_argument("run_dir")
     from .inventory import add_arguments
@@ -248,7 +251,7 @@ def main(argv: list[str] | None = None, prog: str = "bmag.py") -> int:
         elif a.cmd == "instructions":
             from .booklet import make_booklet
 
-            r, ok = make_booklet(_run_dir(a.run_dir), a.title), True
+            r, ok = make_booklet(_run_dir(a.run_dir), a.title, steps_per_page=a.steps_per_page), True
         else:
             from .review import review
 
