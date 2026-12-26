@@ -383,27 +383,33 @@ def build_booklet(flat, steps, title: str, cover_png: Path, pdf: Path, out: Path
                   size=(1240, 1754), steps_per_page: int = DEFAULT_STEPS_PER_PAGE) -> dict:
     """Render each step through LPub3D's fast image path with one fixed camera and compose the pages ourselves.
 
+    Every step is drawn twice, from the front corner and from the opposite back corner, so parts on the far side show.
     Parts from earlier steps are washed toward white; the parts added in this step keep their true colour.
     `steps_per_page` picks the grid (see LAYOUTS); a parts-by-colour inventory closes the booklet.
     """
     W, H = size
-    camera = fixed_camera(flat, angles)
-    timings = {"steps": []}
-    say("instructions", f"rendering {len(steps)} step pictures in one LPub3D batch...")
-    t0 = time.perf_counter()
-    try:
-        renders, news, batch_seconds = _batch_step_renders(flat, steps, title, camera, work, timeout)
-        timings["steps"] = [batch_seconds]
-        timings["batched"] = True
-        say("instructions", f"step pictures done in {seconds(time.perf_counter() - t0)}")
-    except (lpub_batch.BatchError, OSError) as e:  # wrong picture count or a failed launch: do it one picture at a time
-        say("instructions", f"batch step render failed ({e}); falling back to one LPub3D launch per picture", "warning")
-        renders, news, timings["steps"] = _single_step_renders(flat, steps, title, camera, work, timeout)
-        timings["batched"] = False
-    boxes = [b for b in map(_ink_box, renders) if b]
-    pad = 24
-    union = (max(min(b[0] for b in boxes) - pad, 0), max(min(b[1] for b in boxes) - pad, 0),
-             min(max(b[2] for b in boxes) + pad, RENDER), min(max(b[3] for b in boxes) + pad, RENDER))
+    timings = {"steps": [], "batched": True}
+    views = []  # one (renders, new-part masks, crop box) per camera: the usual corner, then the opposite one
+    for name, view_angles in (("front", angles), ("back", (angles[0], angles[1] + 180))):
+        camera = fixed_camera(flat, view_angles)
+        folder = work / name
+        folder.mkdir(parents=True, exist_ok=True)
+        say("instructions", f"rendering {len(steps)} step pictures from the {name} in one LPub3D batch...")
+        t0 = time.perf_counter()
+        try:
+            renders, news, batch_seconds = _batch_step_renders(flat, steps, title, camera, folder, timeout)
+            timings["steps"].append(batch_seconds)
+            say("instructions", f"step pictures done in {seconds(time.perf_counter() - t0)}")
+        except (lpub_batch.BatchError, OSError) as e:  # wrong picture count or a failed launch: one picture at a time
+            say("instructions", f"batch step render failed ({e}); falling back to one LPub3D launch per picture", "warning")
+            renders, news, single = _single_step_renders(flat, steps, title, camera, folder, timeout)
+            timings["steps"] += single
+            timings["batched"] = False
+        boxes = [b for b in map(_ink_box, renders) if b]
+        pad = 24
+        union = (max(min(b[0] for b in boxes) - pad, 0), max(min(b[1] for b in boxes) - pad, 0),
+                 min(max(b[2] for b in boxes) + pad, RENDER), min(max(b[3] for b in boxes) + pad, RENDER))
+        views.append((renders, news, union))
 
     cache = out / ".part_cache"
     timings["parts"] = _prime_thumbnails(flat, steps, cache, work, timeout)
@@ -422,9 +428,15 @@ def build_booklet(flat, steps, title: str, cover_png: Path, pdf: Path, out: Path
     strip_rows = [-(-len(k) // per_row) for k in kinds]
     # one scale for every step, from the smallest free area (the parts box varies by step)
     free = panel_h - (16 + max(strip_rows) * row_h + 24)
-    scale = min((panel_w - 30) / (union[2] - union[0]), free / (union[3] - union[1]))
+    # the two views sit side by side or one above the other, whichever draws them larger
+    widths = [u[2] - u[0] for _, _, u in views]
+    heights = [u[3] - u[1] for _, _, u in views]
+    beside = min((panel_w - 30) / sum(widths), free / max(heights))
+    stacked = min((panel_w - 30) / max(widths), free / sum(heights))
+    scale = max(beside, stacked)
 
     number, small, label = _font(number_px, True), _font(30), _font(count_px, True)
+    caption = _font(22)
     pages = [Image.open(cover_png).convert("RGB").resize(size)]
     say("instructions", f"laying out {len(steps)} steps, {steps_per_page} per page...")
 
@@ -435,7 +447,7 @@ def build_booklet(flat, steps, title: str, cover_png: Path, pdf: Path, out: Path
         pages.append(page)
         return page, draw
 
-    for i, (step, render) in enumerate(zip(steps, renders)):
+    for i, step in enumerate(steps):
         slot = i % steps_per_page
         if slot == 0:
             page, d = new_page()
@@ -452,9 +464,23 @@ def build_booklet(flat, steps, title: str, cover_png: Path, pdf: Path, out: Path
             cx, cy = x + strip_x + (k % per_row) * cell, y + 18 + (k // per_row) * row_h
             page.paste(thumb, (cx + (cell - 16 - thumb.width) // 2, cy + (row_h - count_px - 18 - thumb.height) // 2))
             d.text((cx + 6, cy + row_h - count_px - 14), f"{count}x", font=label, fill="#1a1a1a")
-        view = fade_old(render, news[i]).crop(union)
-        view = view.resize((round(view.width * scale), round(view.height * scale)), Image.LANCZOS)
-        page.paste(view, (x + (panel_w - view.width) // 2, bottom + (y + panel_h - bottom - view.height) // 2))
+        pictures = []
+        for renders, news, union in views:
+            picture = fade_old(renders[i], news[i]).crop(union)
+            pictures.append(picture.resize((round(picture.width * scale), round(picture.height * scale)), Image.LANCZOS))
+        room = y + panel_h - bottom
+        if beside >= stacked:
+            px = x + (panel_w - sum(v.width for v in pictures)) // 2
+            places = [(px, bottom + (room - pictures[0].height) // 2),
+                      (px + pictures[0].width, bottom + (room - pictures[1].height) // 2)]
+        else:
+            py = bottom + (room - sum(v.height for v in pictures)) // 2
+            places = [(x + (panel_w - pictures[0].width) // 2, py),
+                      (x + (panel_w - pictures[1].width) // 2, py + pictures[0].height)]
+        for picture, place in zip(pictures, places):
+            page.paste(picture, place)
+        under = min(places[1][1] + pictures[1].height + 4, y + panel_h - 30)  # the model sits low in its box early on
+        d.text((places[1][0] + pictures[1].width // 2 - 24, under), "back", font=caption, fill="#777777")
 
     _parts_pages(flat, thumbnail, new_page, size)
 
