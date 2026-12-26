@@ -42,9 +42,9 @@ def _bounds(p: Placed) -> np.ndarray:
 def order_steps(model, cap: int = DEFAULT_CAP) -> tuple[tuple[Placed, ...], list[Step]]:
     """Group the parts of `model` (an Assembly) into build steps, lowest first.
 
-    A part is ordered by its bottom height, and every connection to a part beneath it forces it later, so a
-    part never precedes one it rests on. Layers are never mixed in one step. Within a layer, parts are chained
-    by distance so each step is a compact cluster of at most `cap` parts.
+    A part is only added once it stands on the table or connects to a part from an earlier step, so nothing is placed
+    in mid-air: a part that hangs is clipped on from underneath after its holder. Layers are never mixed in one step.
+    Within a layer, parts are chained by distance so each step is a compact cluster of at most `cap` parts.
     """
     flat = brickagent.parts(model)
     box = [_bounds(p) for p in flat]
@@ -61,11 +61,18 @@ def order_steps(model, cap: int = DEFAULT_CAP) -> tuple[tuple[Placed, ...], list
         touching[int(e["b"])].add(int(e["a"]))
 
     steps: list[Step] = []
-    for layer in range(len(keys)):
-        left = [i for i in range(len(flat)) if layer_of[i] == layer]
-        left.sort(key=lambda i: (centre[i][1], centre[i][0]))
+    placed: set[int] = set()
+    waiting = set(range(len(flat)))
+    while waiting:
+        # only parts that stand on the table or join something already built; a part hung from above waits for its holder
+        ready = [i for i in waiting if layer_of[i] == 0 or touching[i] & placed]
+        ready = ready or list(waiting)  # nothing joins (a disconnected model): carry on from the lowest part
+        layer = min(layer_of[i] for i in ready)
+        left = sorted((i for i in ready if layer_of[i] == layer), key=lambda i: (centre[i][1], centre[i][0], i))
+        waiting.difference_update(left)
+        placed.update(left)
         # near-even groups (sizes differ by at most one, none above cap), so no tiny remainder
-        size = -(-len(left) // -(-len(left) // cap)) if left else cap
+        size = -(-len(left) // -(-len(left) // cap))
         groups = []
         while left:
             group = [left.pop(0)]
@@ -76,7 +83,7 @@ def order_steps(model, cap: int = DEFAULT_CAP) -> tuple[tuple[Placed, ...], list
                 group.append(nxt)
             groups.append(group)
         # a layer of one or two parts joins the previous step when nothing in it connects to that step
-        if groups and len(groups) == 1 and len(groups[0]) <= 2 and steps:
+        if len(groups) == 1 and len(groups[0]) <= 2 and steps:
             prev = set(steps[-1].parts)
             if len(prev) + len(groups[0]) <= cap and not any(touching[i] & prev for i in groups[0]):
                 steps[-1] = Step((*steps[-1].parts, *groups[0]), layer)

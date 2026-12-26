@@ -112,6 +112,18 @@ def test_pdf_end_to_end(tmp_path):
     assert info["pages"] == 3  # cover, up to four steps, parts list
 
 
+def test_hanging_part_waits_for_its_holder():
+    from brickagent import Assembly, move
+    model = Assembly("hang")
+    model.add("brick 2x2", color="red")
+    model.add("brick 2x2", pose=move(0, -24, 0), color="red")
+    model.add("plate 2x4", pose=move(20, -32, 0), color="blue")
+    model.add("brick 2x2", pose=move(40, -8, 0), color="white")  # hangs under the plate's overhang
+    flat, steps = order_steps(model)
+    order = [flat[i].color for s in steps for i in s.parts]
+    assert order[-1] == order_steps(model)[0][3].color and len(order) == len(flat)
+
+
 def test_parts_by_size_groups_colours():
     from brickagent import Assembly, move
     from brickmagination.instructions import parts_by_size
