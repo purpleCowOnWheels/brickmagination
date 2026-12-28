@@ -238,7 +238,9 @@ def run_order(a: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog="brickmagination order", description="Write Brickwith part lists from a parts CSV.")
+    ap = argparse.ArgumentParser(prog="brickmagination order",
+                                 description="Write Brickwith part lists from a parts list, one of this project's "
+                                             "builds, a model file or a set number.")
     add_arguments(ap)
     return run_order(ap.parse_args(argv))
 
