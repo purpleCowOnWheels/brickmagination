@@ -14,6 +14,7 @@ plugin/skills/brickmagination/scripts/ by scripts/sync_skill.py, and run there a
     instructions RUN       the instructions PDF
     review RUN             measured scores (symmetry, depth, proportions, holes, strays)
     inventory ...          a palette from the sets you own (Rebrickable key, or a local file)
+    order --parts FILE     Brickwith part lists from a parts CSV, one per group (no network)
 
 Every script still goes through guard.py and runs in the scrubbed subprocess of engine.run_build_script, exactly as in the
 API loop: the agent's script is treated as untrusted, the same as a model's.
@@ -219,6 +220,9 @@ def main(argv: list[str] | None = None, prog: str = "bmag.py") -> int:
     from .inventory import add_arguments
 
     add_arguments(sub.add_parser("inventory", help="make a palette.json from the sets you own"))
+    from .order import add_arguments as add_order_arguments
+
+    add_order_arguments(sub.add_parser("order", help="write Brickwith part lists from a parts CSV"))
     a = ap.parse_args(argv)
     if a.cmd == "doctor":
         from .doctor import run_doctor
@@ -233,6 +237,10 @@ def main(argv: list[str] | None = None, prog: str = "bmag.py") -> int:
         from .inventory import run_inventory
 
         return run_inventory(a)
+    if a.cmd == "order":
+        from .order import run_order
+
+        return run_order(a)
     from .guard import GuardUnavailable
 
     try:

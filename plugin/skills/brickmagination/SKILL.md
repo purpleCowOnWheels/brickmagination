@@ -101,6 +101,12 @@ revision. Keep a revision only if it is still valid and looks better.
 
 Finally, tell the user the run folder, the piece count and the PDF path, and show `RUN/final_home.png`.
 
+## Order parts
+
+If the user has a parts CSV (`part`, `colour`, `quantity`, optional `group`) and wants to order the pieces,
+`bmag order --parts FILE [--out DIR] [--by group|all|part|part-colour]` writes Rebrickable-format part lists for Brickwith, one
+per group. Tell them to upload each list as its own part list, so each is packed as a separate bag.
+
 ## Limits to tell the user when relevant
 
 - Basic parts only: bricks, plates, tiles, simple slopes and round parts, in about twelve colours. No minifigures, printed

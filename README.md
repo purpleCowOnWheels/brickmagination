@@ -185,6 +185,29 @@ What gets dropped, in this order, and the flag that changes it:
 Old and new moulds of one shape count as one: `3062a` is treated as the basic `3062b`, and `3023` as `3023b`. The defaults live in the
 `[inventory]` table of `src/brickmagination/data/basic_palette.toml`. The summary lists what could not be mapped.
 
+## Order the parts
+
+`order` turns a parts list into part lists you can upload to [Brickwith](https://brickwith.com), the Gobricks shop. Brickwith
+accepts Rebrickable-format CSV part lists and packs each list separately, so one list per group means the parts arrive
+already sorted into bags.
+
+```
+brickmagination order --parts parts.csv
+```
+
+`parts.csv` needs a header row with `part` (LDraw number), `colour` or `color` (LDraw code or name), `quantity` or `qty`, and
+optionally `group` or `bag`:
+
+```
+part,colour,quantity,group
+3001,red,4,walls
+3023b,reddish brown,8,roof
+```
+
+It writes one `NN_<group>.csv` per group and `order_summary.csv` to `orders/order/` (`--out DIR` to change it), replacing the
+lists of an earlier order in that folder. `--by all` makes a single list, `--by part` one per part, and `--by part-colour` one
+per part and colour. Upload each list at Brickwith's part-list upload page as its own part list.
+
 ## What a run folder contains
 
 Full detail, including compare and by-sections folders: [docs/outputs.md](docs/outputs.md).
@@ -215,6 +238,7 @@ Full detail, including compare and by-sections folders: [docs/outputs.md](docs/o
 | `brickmagination compare PROMPT --models a,b` | build the same prompt with several models; writes `comparison.md` and a contact sheet |
 | `brickmagination refine RUN_FOLDER` | review rounds: the model revises a finished run; a revision is kept only if it is valid and the measured scores improve |
 | `brickmagination inventory --sets 31108-1 10698-1` | make a palette from the sets you own (see below); no model call |
+| `brickmagination order --parts parts.csv` | Brickwith part lists from a parts CSV (see "Order the parts"); no model call |
 | `brickmagination run-modules PROMPT` | experimental: plan modules, build each, join them, then the PDF |
 | `python -m brickmagination.review RUN_FOLDER` | measured review of a build (symmetry, depth, proportions, holes, strays); no model call |
 
