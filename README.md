@@ -187,9 +187,9 @@ Old and new moulds of one shape count as one: `3062a` is treated as the basic `3
 
 ## Order the parts
 
-`order` turns a parts list into part lists you can upload to [Brickwith](https://brickwith.com), the Gobricks shop. Brickwith
-accepts Rebrickable-format CSV part lists and packs each list separately, so one list per group means the parts arrive
-already sorted into bags.
+`order` turns a parts list, one of your builds or an official set into part lists you can upload to
+[Brickwith](https://brickwith.com), the Gobricks shop. Brickwith accepts Rebrickable-format CSV part lists and packs each list
+separately, so one list per group means the parts arrive already sorted into bags.
 
 ```
 brickmagination order --parts parts.csv
@@ -257,7 +257,7 @@ Full detail, including compare and by-sections folders: [docs/outputs.md](docs/o
 | `brickmagination compare PROMPT --models a,b` | build the same prompt with several models; writes `comparison.md` and a contact sheet |
 | `brickmagination refine RUN_FOLDER` | review rounds: the model revises a finished run; a revision is kept only if it is valid and the measured scores improve |
 | `brickmagination inventory --sets 31108-1 10698-1` | make a palette from the sets you own (see below); no model call |
-| `brickmagination order --parts parts.csv` or `--set 31108-1` | Brickwith part lists from a parts CSV or an official set (see "Order the parts"); no model call |
+| `brickmagination order --parts parts.csv` (or `--run`, `--model`, `--set`) | Brickwith part lists from a parts CSV, a finished run (`--bags N` splits it into bags), a model file or an official set (see "Order the parts"); no model call |
 | `brickmagination run-modules PROMPT` | experimental: plan modules, build each, join them, then the PDF |
 | `python -m brickmagination.review RUN_FOLDER` | measured review of a build (symmetry, depth, proportions, holes, strays); no model call |
 
