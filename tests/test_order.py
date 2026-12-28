@@ -147,3 +147,23 @@ def test_other_colours_pass_through(tmp_path):
     res = order.write_order([Line("3001", c, 1) for c in (0, 4, 15, 71)], tmp_path)
     assert res.files[0].read_text() == "Part,Color,Quantity\n3001,0,1\n3001,4,1\n3001,15,1\n3001,71,1\n"
     assert len(order.REBRICKABLE_COLOURS) == 6
+
+
+def test_rebrickable_colour_id_overrides_the_lookup(tmp_path):
+    res = order.write_order([Line("3001", 353, 1, rb_colour=7), Line("3005", 45, 1, rb_colour=0)], tmp_path)
+    assert res.files[0].read_text() == "Part,Color,Quantity\n3001,7,1\n3005,0,1\n"
+    assert res.summary.read_text().splitlines()[1].endswith(",353,1")
+
+
+def test_lines_merge_only_when_the_written_colour_is_the_same(tmp_path):
+    lines = [Line("3001", 45, 1, rb_colour=100), Line("3001", 45, 2, rb_colour=200), Line("3001", 37, 4), Line("3001", 45, 8)]
+    res = order.write_order(lines, tmp_path)  # 37 is written as 45, and so is LDraw 45 with no ID of its own
+    assert res.files[0].read_text() == "Part,Color,Quantity\n3001,45,12\n3001,200,2\n3001,100,1\n"
+    assert (res.lines, res.pieces) == (3, 15)
+
+
+@pytest.mark.parametrize("by", order.BY_CHOICES)
+def test_rebrickable_colour_id_survives_grouping(by):
+    lines = [Line("3001", 45, 1, rb_colour=100), Line("3001", 45, 2, rb_colour=200), Line("3001", 45, 3, rb_colour=100)]
+    (group,) = order.group_lines(lines, by).values()
+    assert [(x.rb_colour, x.qty) for x in group] == [(100, 4), (200, 2)]

@@ -39,6 +39,7 @@ class Line:
     colour: int     # LDraw colour code, e.g. 4 for red
     qty: int        # > 0
     group: str = "" # optional group / bag name
+    rb_colour: int | None = None  # Rebrickable colour ID when the source knows it; overrides the LDraw-to-Rebrickable lookup
 
 
 @dataclass
@@ -118,13 +119,14 @@ def _colour_name(code: int) -> str:
 
 
 def group_lines(lines: list[Line], by: str = "group") -> dict[str, list[Line]]:
-    """{group name: lines}, groups in order of first appearance, equal (part, colour) lines in a group added together.
+    """{group name: lines}, groups in order of first appearance, equal (part, colour, rb_colour) lines in a group added
+    together.
 
     Each returned line carries the name of the group it is in.
     """
     if by not in BY_CHOICES:
         raise ValueError(f"unknown grouping {by!r}; use one of: {', '.join(BY_CHOICES)}")
-    totals: dict[str, dict[tuple[str, int], int]] = {}
+    totals: dict[str, dict[tuple[str, int, int | None], int]] = {}
     for line in lines:
         if by == "group":
             name = line.group or DEFAULT_GROUP
@@ -135,8 +137,9 @@ def group_lines(lines: list[Line], by: str = "group") -> dict[str, list[Line]]:
         else:
             name = f"{_part_name(line.part)} {_colour_name(line.colour)}"
         group = totals.setdefault(name, {})
-        group[line.part, line.colour] = group.get((line.part, line.colour), 0) + line.qty
-    return {name: [Line(p, c, q, name) for (p, c), q in group.items()] for name, group in totals.items()}
+        key = line.part, line.colour, line.rb_colour
+        group[key] = group.get(key, 0) + line.qty
+    return {name: [Line(p, c, q, name, rb) for (p, c, rb), q in group.items()] for name, group in totals.items()}
 
 
 # ---------------------------------------------------------------------------------------------------- output
@@ -162,21 +165,26 @@ def write_order(lines: list[Line], out_dir: str | Path, by: str = "group") -> Or
         if old.is_file() and (old.name == SUMMARY_NAME or LIST_RE.fullmatch(old.name)):
             old.unlink()
 
-    files, summary_rows, pieces = [], [], 0
+    files, summary_rows, list_lines, pieces = [], [], 0, 0
     for n, (name, group) in enumerate(groups.items(), 1):
-        totals: dict[tuple[str, int], int] = {}
+        totals: dict[tuple[str, int], int] = {}  # by LDraw colour, for the summary
+        listed: dict[tuple[str, int], int] = {}  # by the colour ID written to the list
         for line in group:  # two LDraw numbers can be one Rebrickable part
-            key = rebrickable_part(line.part), line.colour
-            totals[key] = totals.get(key, 0) + line.qty
+            part = rebrickable_part(line.part)
+            colour_id = line.rb_colour if line.rb_colour is not None else REBRICKABLE_COLOURS.get(line.colour, line.colour)
+            totals[part, line.colour] = totals.get((part, line.colour), 0) + line.qty
+            listed[part, colour_id] = listed.get((part, colour_id), 0) + line.qty
         rows = sorted(totals.items(), key=lambda kv: (-kv[1], kv[0]))
+        list_rows = sorted(listed.items(), key=lambda kv: (-kv[1], kv[0]))
         path = out / f"{n:02d}_{_slug(name)}.csv"
-        _write_csv(path, ["Part", "Color", "Quantity"], [[part, REBRICKABLE_COLOURS.get(colour, colour), qty] for (part, colour), qty in rows])
+        _write_csv(path, ["Part", "Color", "Quantity"], [[part, colour_id, qty] for (part, colour_id), qty in list_rows])
         files.append(path)
         summary_rows += [[path.name, name, part, _colour_name(colour), colour, qty] for (part, colour), qty in rows]
+        list_lines += len(list_rows)
         pieces += sum(totals.values())
     summary = out / SUMMARY_NAME
     _write_csv(summary, ["list_file", "group", "part", "colour", "colour_code", "quantity"], summary_rows)
-    return OrderResult(out, files, summary, len(files), len(summary_rows), pieces)
+    return OrderResult(out, files, summary, len(files), list_lines, pieces)
 
 
 # ---------------------------------------------------------------------------------------------------- command
@@ -216,6 +224,8 @@ def run_order(a: argparse.Namespace) -> int:
             skipped = []
             lines = lines_from_set(a.set, key=load_var(KEY_VAR), refresh=a.refresh, skipped=skipped)
             notes = set_notes(skipped)
+            if skipped and not lines:
+                raise ValueError(f"no parts to order: every part of the set was skipped. {notes[-1]}")
         res = write_order(lines, a.out, a.by)
     except (OSError, RuntimeError, ValueError, csv.Error, InventoryError) as e:
         print(f"brickmagination order: {e}", file=sys.stderr)
