@@ -245,3 +245,37 @@ def test_command_bag_options_need_run(tmp_path, capsys, option):
     assert f"{option[0]} only works with --run" in capsys.readouterr().err
     assert order.main(argv) == 0  # without them nothing changes
     assert "bag (" not in capsys.readouterr().out
+
+
+def test_command_automatic_without_a_build_script_is_one_bag(run_dir, tmp_path, capsys, no_build):
+    run = tmp_path / "run"
+    run.mkdir()
+    (run / "model.mpd").write_text(ref(4, "3001.dat") + "\n" + "\n".join([ref(1, "3005.dat")] * 250) + "\n")
+    out = tmp_path / "out"
+    assert order.main(["--run", str(run), "--out", str(out)]) == 0
+    text = capsys.readouterr().out
+    assert "1 part list(s)" in text and "251 piece(s)" in text
+    assert text.count("Written as 1 bag: the folder has no build script") == 1 and "(automatic" not in text
+    assert sorted(p.name for p in out.iterdir()) == ["01_order.csv", "order_summary.csv"]
+
+
+def test_command_bags_without_a_build_script_is_an_error(run_dir, tmp_path, capsys):
+    run = tmp_path / "run"
+    run.mkdir()
+    shutil.copy(run_dir / "model.mpd", run / "model.mpd")
+    assert order.main(["--run", str(run), "--bags", "2", "--out", str(tmp_path / "out")]) == 1
+    err = capsys.readouterr().err
+    assert "splitting into bags needs the folder's build.py" in err and "--bags 1 writes a single list" in err
+    assert not (tmp_path / "out").exists()
+
+
+@pytest.mark.parametrize("script, what", [("def build():\n    raise ValueError('broken')\n", "no usable model"),
+                                          ("import os\n\ndef build():\n    pass\n", "build.py not run")])
+def test_command_automatic_does_not_hide_a_bad_build_script(run_dir, tmp_path, capsys, script, what):
+    run = tmp_path / "run"
+    run.mkdir()
+    shutil.copy(run_dir / "model.mpd", run / "model.mpd")
+    (run / "build.py").write_text(script)
+    assert order.main(["--run", str(run), "--bag-pieces", "1", "--out", str(tmp_path / "out")]) == 1
+    assert what in capsys.readouterr().err
+    assert not (tmp_path / "out").exists()

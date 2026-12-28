@@ -113,7 +113,7 @@ per group. Tell them to upload each list as its own part list, so each is packed
 To order a build you made, use `bmag order --run RUN` (or `--model FILE` for an `.mpd` or `.ldr` file) in place of `--parts`.
 With `--run`, the parts are split into bags that follow the instruction steps, first steps in bag 1: one bag up to 200
 pieces, then about one per 150. `--bags N` sets the number yourself and `--bag-pieces N` changes the target. More than one bag
-runs `build.py` to get the step order. `instructions` chooses the same way; if you give `--bags` or `--bag-pieces` to one, give
+runs `build.py` to get the step order (a folder without one is written as one bag, or is an error with `--bags N` above 1). `instructions` chooses the same way; if you give `--bags` or `--bag-pieces` to one, give
 the same to the other, so the PDF's bag numbers match the part lists. Keep the default `--by group` when using bags.
 
 To order the parts of an official set instead, use `bmag order --set 31108-1 [--out DIR]`. It reads the set from Rebrickable

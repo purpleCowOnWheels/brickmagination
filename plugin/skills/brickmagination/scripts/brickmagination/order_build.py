@@ -168,11 +168,12 @@ def _run_steps(run_dir: Path, timeout: float) -> list[list[tuple[str, int]]]:
 
 
 def lines_from_run(run_dir: str | Path, bags: int | None = 1, *, bag_pieces: int = DEFAULT_BAG_PIECES,
-                   timeout: float = 120) -> list[Line]:
+                   timeout: float = 120, notes: list[str] | None = None) -> list[Line]:
     """Lines for a finished run folder. With more than one bag each line's group is "bag N", following the instruction steps.
 
     `bags` None means automatic (see auto_bags). One bag reads model.mpd; more bags need build.py, because the step order comes
-    from the rebuilt model. build.py is not run when the automatic answer for model.mpd is one bag.
+    from the rebuilt model. build.py is not run when the automatic answer for model.mpd is one bag. When automatic wants more but
+    the folder has no build.py, the model is one bag and a line saying so is added to `notes`.
     """
     if bags is not None and bags < 1:
         raise ValueError(f"bags must be at least 1, not {bags}")
@@ -183,6 +184,13 @@ def lines_from_run(run_dir: str | Path, bags: int | None = 1, *, bag_pieces: int
         lines = lines_from_model(model)
         if bags == 1 or auto_bags(sum(x.qty for x in lines), bag_pieces) == 1:
             return lines
+    if not (Path(run_dir) / "build.py").exists():
+        if bags is not None:
+            raise FileNotFoundError(f"splitting into bags needs the folder's build.py, and there is none in {run_dir}; "
+                                    "--bags 1 writes a single list")
+        if notes is not None:
+            notes.append("Written as 1 bag: the folder has no build script (build.py) to split it by instruction step.")
+        return lines
     steps = _run_steps(Path(run_dir), timeout)
     if bags is None:  # count what the step list holds, as the instructions do
         bags = auto_bags(sum(map(len, steps)), bag_pieces)

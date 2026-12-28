@@ -225,9 +225,10 @@ def run_order(a: argparse.Namespace) -> int:
             if automatic and a.by != "group":  # these lists ignore bags, so there is no reason to run build.py
                 lines = lines_from_run(a.run)
             else:
-                lines = lines_from_run(a.run, bags, bag_pieces=bag_pieces)
-                used = len({x.group for x in lines})  # fewer than asked if the steps run out
-                notes.append(describe_bags(used, sum(x.qty for x in lines), automatic))
+                lines = lines_from_run(a.run, bags, bag_pieces=bag_pieces, notes=notes)
+                if not notes:  # a note already says how many bags and why
+                    used = len({x.group for x in lines})  # fewer than asked if the steps run out
+                    notes.append(describe_bags(used, sum(x.qty for x in lines), automatic))
         elif a.model:
             lines = lines_from_model(a.model)
         elif a.set:

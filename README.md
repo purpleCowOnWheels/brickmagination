@@ -226,7 +226,8 @@ brickmagination order --model model.mpd
 bags that follow the building instructions: bag 1 holds the parts for the first steps, bag 2 the next steps, and so on, with
 about the same number of pieces in each. The number of bags is chosen by the size of the build: one bag up to 200 pieces, then
 about one per 150. `--bags N` sets the number yourself and `--bag-pieces N` changes the target of 150. More than one bag runs
-the folder's `build.py`, with the same checks as `instructions`, to get the step order; one bag only reads `model.mpd`.
+the folder's `build.py`, with the same checks as `instructions`, to get the step order; one bag only reads `model.mpd`. A folder with
+no `build.py` is written as one bag (with `--bags N` above 1 it is an error).
 `instructions` chooses the same way, so the PDF's bag numbers match the part lists: give both commands the same `--bags` or
 `--bag-pieces` if you give either. Leave `--by` at its default, or the bags are merged or split differently; with another
 `--by` and no `--bags N`, no bags are made. The PDF that `run` and `run-modules` make has no bag marks; run
