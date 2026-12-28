@@ -208,6 +208,18 @@ It writes one `NN_<group>.csv` per group and `order_summary.csv` to `orders/orde
 lists of an earlier order in that folder. `--by all` makes a single list, `--by part` one per part, and `--by part-colour` one
 per part and colour. Upload each list at Brickwith's part-list upload page as its own part list.
 
+Instead of a CSV you can order one of your own builds:
+
+```
+brickmagination order --run runs/<run folder> --bags 4
+brickmagination order --model model.mpd
+```
+
+`--run` takes a finished run folder and `--model` an LDraw file (`.mpd` or `.ldr`). With `--run`, `--bags N` splits the parts
+into N bags that follow the building instructions: bag 1 holds the parts for the first steps, bag 2 the next steps, and so on,
+with about the same number of pieces in each. It runs the folder's `build.py`, with the same checks as `instructions`, to get
+the step order. Leave `--by` at its default, or the bags are merged or split differently.
+
 ## What a run folder contains
 
 Full detail, including compare and by-sections folders: [docs/outputs.md](docs/outputs.md).

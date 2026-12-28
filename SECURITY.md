@@ -50,15 +50,16 @@ modules and objects as attributes. We block the ones we know of; we cannot promi
   your home folder, and only the network access it needs (Google's API). A throwaway VM or a Docker container with a
   mounted run folder is enough.
 - Keep your API key in a project-scoped key with a spending limit, so a leaked key costs little. Revoke it if in doubt.
-- Do not run scripts from a run folder you got from someone else (`brickmagination instructions <folder>` runs its `build.py`;
-  it is checked first, with the same limits as above).
+- Do not run scripts from a run folder you got from someone else (`brickmagination instructions <folder>` and
+  `brickmagination order --run <folder> --bags N`, with N above 1, run its `build.py`; it is checked first, with the same limits
+  as above). With one bag, `order --run` only reads `model.mpd` and runs nothing.
 - Read `runs/<run>/build.py` before sharing a run folder, and never share `.env`.
 
 ### The Claude Code skill
 
 With the skill (`plugin/skills/brickmagination/`), Claude Code writes the build script instead of an API model. The skill's
-`check`, `finish`, `review` and `instructions` commands run it with the same static check, scrubbed environment and timeout as
-above. Claude Code can also run commands itself, under the permission mode you choose there. Prompt injection through an
+`check`, `finish`, `review`, `instructions` and `order --run … --bags N` (N above 1) commands run it with the same static check,
+scrubbed environment and timeout as above. Claude Code can also run commands itself, under the permission mode you choose there. Prompt injection through an
 untrusted prompt or reference image is still possible, so the advice below applies unchanged.
 
 ## Reporting a vulnerability
