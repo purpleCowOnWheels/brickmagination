@@ -43,7 +43,7 @@ def resolve_run(path: str | Path) -> Path:
 
 
 def make_booklet(run: str | Path, title: str | None = None, reference: str | Path | None = None,
-                 timeout: float = 3600, steps_per_page: int = DEFAULT_STEPS_PER_PAGE, bags: int | None = 1,
+                 timeout: float = 3600, steps_per_page: int = DEFAULT_STEPS_PER_PAGE, bags: int | None = None,
                  bag_pieces: int | None = None) -> dict:
     """`bags` None chooses the bag count by the size of the build; `bag_pieces` is what that aims for."""
     from .order_build import DEFAULT_BAG_PIECES  # here: order_build imports this module

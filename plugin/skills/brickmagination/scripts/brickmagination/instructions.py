@@ -576,7 +576,7 @@ def _parts_pages(flat, thumbnail, new_page, size) -> None:
 def make_instructions(model, out_dir, title: str, reference_image=None, *, cap: int = DEFAULT_CAP,
                       angles=(30, 45), scale: float | None = None,
                       views=("home", "front", "back"), timeout: float = 180, keep_work: bool = False,
-                      backend: str = "own", steps_per_page: int = DEFAULT_STEPS_PER_PAGE, bags: int | None = 1,
+                      backend: str = "own", steps_per_page: int = DEFAULT_STEPS_PER_PAGE, bags: int | None = None,
                       bag_pieces: int = DEFAULT_BAG_PIECES) -> dict:
     """Build `<out_dir>/<slug>.mpd`, `_cover.png` and `_instructions.pdf` from a checked model.
 

@@ -159,7 +159,7 @@ def test_cancelling_only_the_parent_kills_and_reaps_the_child(tmp_path):
         os.kill(pid, 0)
 
 
-@pytest.mark.parametrize("kw, sent", [({}, ["1", "150"]), ({"bags": 4}, ["4", "150"]),
+@pytest.mark.parametrize("kw, sent", [({}, ["auto", "150"]), ({"bags": 1}, ["1", "150"]), ({"bags": 4}, ["4", "150"]),
                                       ({"bags": None, "bag_pieces": 80}, ["auto", "80"])])
 def test_bags_reach_the_child_process(run_dir, monkeypatch, kw, sent):
     seen = []
@@ -201,3 +201,39 @@ def test_instructions_command_bad_bag_values(run_dir, monkeypatch, capsys, argv)
     assert e.value.code == 2 and f"{argv[0]} must be" in capsys.readouterr().err
     assert skill.main(["instructions", str(run_dir), *argv]) == 1
     assert f"{argv[0]} must be" in capsys.readouterr().err
+
+
+def _fake_builds(run_dir, monkeypatch):
+    """`run` and `run-modules` with the model loop replaced by a finished build in `run_dir`."""
+    from brickmagination import cli, modules
+
+    def build(*a, **k):
+        return {"valid": True, "run_dir": str(run_dir)}
+
+    monkeypatch.setattr(cli, "run_build", build)
+    monkeypatch.setattr(modules, "run_modules", build)
+    return cli
+
+
+@pytest.mark.parametrize("command", ["run", "run-modules"])
+@pytest.mark.parametrize("argv, bags, size", [([], None, 150), (["--bags", "auto", "--bag-pieces", "80"], None, 80),
+                                              (["--bags", "3"], 3, 150), (["--bags", "1"], 1, 150)])
+def test_build_commands_bag_options(run_dir, monkeypatch, command, argv, bags, size):
+    cli = _fake_builds(run_dir, monkeypatch)
+    seen = {}
+    monkeypatch.setattr(booklet, "make_booklet", lambda *a, **k: seen.update(k) or {"pdf": "x.pdf", "pages": 1, "steps": 1})
+    assert cli.main([command, "a test", "--out", str(run_dir), *argv]) == 0
+    assert (seen["bags"], seen["bag_pieces"]) == (bags, size)
+
+
+@pytest.mark.parametrize("command", ["run", "run-modules"])
+@pytest.mark.parametrize("argv", [["--bags", "0"], ["--bags", "lots"], ["--bag-pieces", "0"]])
+def test_build_commands_reject_bad_bag_values_before_building(run_dir, monkeypatch, capsys, command, argv):
+    from brickmagination import modules
+
+    cli = _fake_builds(run_dir, monkeypatch)
+    monkeypatch.setattr(cli, "run_build", lambda *a, **k: pytest.fail("must not build"))
+    monkeypatch.setattr(modules, "run_modules", lambda *a, **k: pytest.fail("must not build"))
+    with pytest.raises(SystemExit) as e:
+        cli.main([command, "a test", *argv])
+    assert e.value.code == 2 and argv[0] in capsys.readouterr().err
