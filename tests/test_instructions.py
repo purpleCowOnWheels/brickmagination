@@ -238,3 +238,81 @@ def test_no_fade_flags_remain():
     import inspect
     assert "fade_opacity" not in inspect.getsource(lpub) and '"--fade' not in inspect.getsource(lpub)
     assert "fade_opacity" not in inspect.signature(make_instructions).parameters
+
+
+# ---------------------------------------------------------------- bags
+
+def _drawn(monkeypatch, tmp_path, model, **kw):
+    """Lay the booklet out with fake renders; (every text drawn, the PDF's steps, its flat part list)."""
+    from PIL import Image
+    instructions = _fake_renders(monkeypatch)
+    texts, real = [], instructions.ImageDraw.ImageDraw.text
+
+    def text(self, xy, s, *a, **k):
+        texts.append(s)
+        return real(self, xy, s, *a, **k)
+
+    monkeypatch.setattr(instructions.ImageDraw.ImageDraw, "text", text)
+    flat, steps = order_steps(model)
+    Image.new("RGB", (10, 10), "white").save(tmp_path / "c.png")
+    instructions.build_booklet(flat, steps, "t", tmp_path / "c.png", tmp_path / "o.pdf", tmp_path, tmp_path,
+                               angles=(30, 45), timeout=5, **kw)
+    return texts, steps, flat
+
+
+def _bag_marks(texts):
+    return [t for t in texts if "bag " in t]  # one per step, in step order
+
+
+@pytest.mark.parametrize("per_page", [1, 8])
+def test_bag_marks_on_each_step(monkeypatch, tmp_path, per_page):
+    from brickmagination.order_build import bag_of_step
+    texts, steps, _ = _drawn(monkeypatch, tmp_path, house(), bags=3, steps_per_page=per_page)
+    bags = bag_of_step([len(s.parts) for s in steps], 3)
+    assert _bag_marks(texts) == [f"Open\nbag {b}" if i == 0 or b != bags[i - 1] else f"bag {b}" for i, b in enumerate(bags)]
+    assert [t for t in _bag_marks(texts) if t.startswith("Open")] == ["Open\nbag 1", "Open\nbag 2", "Open\nbag 3"]
+
+
+def test_booklet_bags_agree_with_the_order_lists(monkeypatch, tmp_path):
+    import runpy
+    import shutil
+    from collections import Counter
+    from pathlib import Path
+
+    from brickmagination.order_build import lines_from_run
+
+    duck = Path(__file__).resolve().parents[1] / "examples" / "duck" / "build.py"
+    shutil.copy(duck, tmp_path / "build.py")
+    texts, steps, flat = _drawn(monkeypatch, tmp_path, runpy.run_path(str(duck))["build"](), bags=3)
+    marks = _bag_marks(texts)
+    assert len(marks) == len(steps)
+    in_pdf = Counter((mark.split()[-1], flat[i].stem.lower(), flat[i].color) for mark, step in zip(marks, steps) for i in step.parts)
+    ordered = {(x.group.split()[-1], x.part, x.colour): x.qty for x in lines_from_run(tmp_path, 3)}
+    assert dict(in_pdf) == ordered
+
+
+def test_one_bag_draws_no_marker(monkeypatch, tmp_path):
+    texts, _, _ = _drawn(monkeypatch, tmp_path, house(), bags=1)
+    assert not _bag_marks(texts)
+
+
+@pytest.mark.parametrize("bags, note", [(1, ""), (3, "Built in 3 bags"), (500, "Built in {steps} bags")])
+def test_cover_says_how_many_bags(monkeypatch, tmp_path, bags, note):
+    from types import SimpleNamespace
+    instructions = _fake_renders(monkeypatch)
+    seen = {}
+
+    def cover(title, views, rows, out, **kw):
+        from PIL import Image
+        seen.update(kw)
+        Image.new("RGB", (10, 10), "white").save(out)
+
+    monkeypatch.setattr(instructions, "compose_cover", cover)
+    monkeypatch.setattr(lpub, "render_png", lambda *a, **k: SimpleNamespace(seconds=0.0))
+    info = make_instructions(house(), tmp_path, "t", bags=bags)
+    assert seen["note"] == note.format(steps=info["steps"])
+
+
+def test_rejects_bags_below_one(tmp_path):
+    with pytest.raises(ValueError, match="at least 1"):
+        make_instructions(house(), tmp_path, "t", bags=0)

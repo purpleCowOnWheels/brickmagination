@@ -24,10 +24,10 @@ import json, runpy, sys
 from pathlib import Path
 import brickagent
 from brickmagination.instructions import make_instructions
-script, out, title, ref, per_page = sys.argv[1:6]
+script, out, title, ref, per_page, bags = sys.argv[1:7]
 model = runpy.run_path(script, run_name="build_script")["build"]()
 brickagent.check(model)
-info = make_instructions(model, out, title, ref or None, steps_per_page=int(per_page))
+info = make_instructions(model, out, title, ref or None, steps_per_page=int(per_page), bags=int(bags))
 print("{_MARK}" + _NONCE + ":" + json.dumps({{k: str(v) if isinstance(v, Path) else v for k, v in info.items()}}))
 """
 
@@ -42,7 +42,9 @@ def resolve_run(path: str | Path) -> Path:
 
 
 def make_booklet(run: str | Path, title: str | None = None, reference: str | Path | None = None,
-                 timeout: float = 3600, steps_per_page: int = DEFAULT_STEPS_PER_PAGE) -> dict:
+                 timeout: float = 3600, steps_per_page: int = DEFAULT_STEPS_PER_PAGE, bags: int = 1) -> dict:
+    if bags < 1:
+        raise ValueError(f"bags must be at least 1, not {bags}")
     d = resolve_run(run)
     if not (d / "palette.json").exists():
         write_palette(d / "palette.json")
@@ -70,7 +72,7 @@ def make_booklet(run: str | Path, title: str | None = None, reference: str | Pat
     # -I: the run folder is the cwd and holds model-written files; isolated mode keeps it (and PYTHON* variables) off sys.path
     code, stdout, stderr, timed_out = _run_streaming(
         [sys.executable, "-I", "-c", _RUNNER, str(d / "build.py"), str(d), title[:60], str(reference or ""),
-         str(steps_per_page)],
+         str(steps_per_page), str(bags)],
         cwd=d, env=env, timeout=timeout)
     err = "\n".join(ln for ln in stderr.splitlines() if not ln.startswith("pybullet"))
     if timed_out:

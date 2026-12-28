@@ -217,6 +217,8 @@ def main(argv: list[str] | None = None, prog: str = "bmag.py") -> int:
     p.add_argument("--title")
     p.add_argument("--steps-per-page", type=int, choices=tuple(LAYOUTS), default=DEFAULT_STEPS_PER_PAGE,
                    help="instruction steps on each PDF page (default: %(default)s)")
+    p.add_argument("--bags", type=int, default=1, help="show which of N bags to open at each step, split as `order --run "
+                                                     "... --bags N` splits the parts (default: %(default)s, no bags)")
     p = sub.add_parser("review", help="measured review of a build; no model call")
     p.add_argument("run_dir")
     from .inventory import add_arguments
@@ -262,7 +264,7 @@ def main(argv: list[str] | None = None, prog: str = "bmag.py") -> int:
         elif a.cmd == "instructions":
             from .booklet import make_booklet
 
-            r, ok = make_booklet(_run_dir(a.run_dir), a.title, steps_per_page=a.steps_per_page), True
+            r, ok = make_booklet(_run_dir(a.run_dir), a.title, steps_per_page=a.steps_per_page, bags=a.bags), True
         else:
             from .review import review
 

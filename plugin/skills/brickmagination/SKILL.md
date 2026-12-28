@@ -94,7 +94,8 @@ bmag instructions RUN
 `finish` checks `build.py` again and is refused (exit 1, with the report) unless it is valid. Then it writes `model.mpd`,
 `final_home.png` and `result.json`. `instructions` makes `<subject>_instructions.pdf` in RUN, with steps ordered bottom-up, a
 cover and a parts list, and all parts by size and colour at the end. It puts 4 steps on a page; `--steps-per-page` takes 1, 2,
-4, 6 or 8. A big model takes a few minutes.
+4, 6 or 8. `--bags N` marks on each step which of N bags to use, with "Open bag N" on a bag's first step. A big model takes
+a few minutes.
 
 Optional: `bmag review RUN` prints measured scores (symmetry, depth, proportions, holes, strays). Treat them as hints for a
 revision. Keep a revision only if it is still valid and looks better.
@@ -109,7 +110,8 @@ per group. Tell them to upload each list as its own part list, so each is packed
 
 To order a build you made, use `bmag order --run RUN` (or `--model FILE` for an `.mpd` or `.ldr` file) in place of `--parts`.
 With `--run`, `--bags N` splits the parts into N bags that follow the instruction steps, first steps in bag 1; it runs
-`build.py` to get the step order. Keep the default `--by group` when using bags.
+`build.py` to get the step order. Keep the default `--by group` when using bags. Use the same N for
+`order --run … --bags N` and `instructions … --bags N`, so the PDF's bag numbers match the part lists.
 
 To order the parts of an official set instead, use `bmag order --set 31108-1 [--out DIR]`. It reads the set from Rebrickable
 (it needs `REBRICKABLE_API_KEY` in the environment or `.env` unless the set is cached; `--refresh` fetches again). Pass on the

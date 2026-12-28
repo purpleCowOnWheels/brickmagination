@@ -225,7 +225,8 @@ brickmagination order --model model.mpd
 `--run` takes a finished run folder and `--model` an LDraw file (`.mpd` or `.ldr`). With `--run`, `--bags N` splits the parts
 into N bags that follow the building instructions: bag 1 holds the parts for the first steps, bag 2 the next steps, and so on,
 with about the same number of pieces in each. It runs the folder's `build.py`, with the same checks as `instructions`, to get
-the step order. Leave `--by` at its default, or the bags are merged or split differently.
+the step order. Leave `--by` at its default, or the bags are merged or split differently. Use the same N for
+`order --run … --bags N` and `instructions … --bags N`, so the PDF's bag numbers match the part lists.
 
 ## What a run folder contains
 
@@ -253,7 +254,7 @@ Full detail, including compare and by-sections folders: [docs/outputs.md](docs/o
 | `brickmagination doctor` | check the setup; no API call, no cost |
 | `brickmagination run PROMPT [--image FILE]` | brief, build loop, then the instructions PDF |
 | `brickmagination build PROMPT [--image FILE]` | the same without the PDF |
-| `brickmagination instructions RUN_FOLDER` | make the PDF from an existing run; no model call |
+| `brickmagination instructions RUN_FOLDER` | make the PDF from an existing run (`--bags N` shows which bag to open at each step); no model call |
 | `brickmagination compare PROMPT --models a,b` | build the same prompt with several models; writes `comparison.md` and a contact sheet |
 | `brickmagination refine RUN_FOLDER` | review rounds: the model revises a finished run; a revision is kept only if it is valid and the measured scores improve |
 | `brickmagination inventory --sets 31108-1 10698-1` | make a palette from the sets you own (see below); no model call |

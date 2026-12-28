@@ -157,3 +157,22 @@ def test_cancelling_only_the_parent_kills_and_reaps_the_child(tmp_path):
     pid = int(pid_file.read_text())
     with pytest.raises(ProcessLookupError):  # killed and reaped, not left running or as a zombie
         os.kill(pid, 0)
+
+
+@pytest.mark.parametrize("kw, sent", [({}, "1"), ({"bags": 4}, "4")])
+def test_bags_reach_the_child_process(run_dir, monkeypatch, kw, sent):
+    seen = []
+
+    def fake_run(cmd, **k):
+        seen.extend(cmd)
+        return 0, f"{booklet._MARK}{k['env']['BRICKMAGINATION_NONCE']}:{{}}\n", "", False
+
+    monkeypatch.setattr(booklet, "_run_streaming", fake_run)
+    booklet.make_booklet(run_dir, title="t", **kw)
+    assert seen[-1] == sent
+
+
+def test_bags_below_one_is_rejected_before_anything_runs(run_dir, monkeypatch):
+    monkeypatch.setattr(booklet, "_run_streaming", lambda *a, **k: pytest.fail("must not run"))
+    with pytest.raises(ValueError, match="at least 1"):
+        booklet.make_booklet(run_dir, title="t", bags=0)
