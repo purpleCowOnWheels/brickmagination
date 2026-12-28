@@ -159,7 +159,8 @@ def test_cancelling_only_the_parent_kills_and_reaps_the_child(tmp_path):
         os.kill(pid, 0)
 
 
-@pytest.mark.parametrize("kw, sent", [({}, "1"), ({"bags": 4}, "4")])
+@pytest.mark.parametrize("kw, sent", [({}, ["1", "150"]), ({"bags": 4}, ["4", "150"]),
+                                      ({"bags": None, "bag_pieces": 80}, ["auto", "80"])])
 def test_bags_reach_the_child_process(run_dir, monkeypatch, kw, sent):
     seen = []
 
@@ -169,10 +170,34 @@ def test_bags_reach_the_child_process(run_dir, monkeypatch, kw, sent):
 
     monkeypatch.setattr(booklet, "_run_streaming", fake_run)
     booklet.make_booklet(run_dir, title="t", **kw)
-    assert seen[-1] == sent
+    assert seen[-2:] == sent
 
 
 def test_bags_below_one_is_rejected_before_anything_runs(run_dir, monkeypatch):
     monkeypatch.setattr(booklet, "_run_streaming", lambda *a, **k: pytest.fail("must not run"))
     with pytest.raises(ValueError, match="at least 1"):
         booklet.make_booklet(run_dir, title="t", bags=0)
+
+
+@pytest.mark.parametrize("main", ["cli", "skill"])
+@pytest.mark.parametrize("argv, bags, size", [([], None, 150), (["--bags", "auto", "--bag-pieces", "80"], None, 80),
+                                              (["--bags", "3"], 3, 150)])
+def test_instructions_command_bag_options(run_dir, monkeypatch, main, argv, bags, size):
+    from brickmagination import cli, skill
+
+    seen = {}
+    monkeypatch.setattr(booklet, "make_booklet", lambda *a, **k: seen.update(k) or {})
+    assert {"cli": cli, "skill": skill}[main].main(["instructions", str(run_dir), *argv]) in (0, None)
+    assert (seen["bags"], seen["bag_pieces"]) == (bags, size)
+
+
+@pytest.mark.parametrize("argv", [["--bags", "0"], ["--bags", "lots"], ["--bag-pieces", "0"]])
+def test_instructions_command_bad_bag_values(run_dir, monkeypatch, capsys, argv):
+    from brickmagination import cli, skill
+
+    monkeypatch.setattr(booklet, "make_booklet", lambda *a, **k: pytest.fail("must not run"))
+    with pytest.raises(SystemExit) as e:
+        cli.main(["instructions", str(run_dir), *argv])
+    assert e.value.code == 2 and f"{argv[0]} must be" in capsys.readouterr().err
+    assert skill.main(["instructions", str(run_dir), *argv]) == 1
+    assert f"{argv[0]} must be" in capsys.readouterr().err

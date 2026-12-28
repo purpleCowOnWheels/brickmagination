@@ -218,15 +218,19 @@ per part and colour. Upload each list at Brickwith's part-list upload page as it
 Instead of a CSV you can order one of your own builds:
 
 ```
-brickmagination order --run runs/<run folder> --bags 4
+brickmagination order --run runs/<run folder>
 brickmagination order --model model.mpd
 ```
 
-`--run` takes a finished run folder and `--model` an LDraw file (`.mpd` or `.ldr`). With `--run`, `--bags N` splits the parts
-into N bags that follow the building instructions: bag 1 holds the parts for the first steps, bag 2 the next steps, and so on,
-with about the same number of pieces in each. It runs the folder's `build.py`, with the same checks as `instructions`, to get
-the step order. Leave `--by` at its default, or the bags are merged or split differently. Use the same N for
-`order --run … --bags N` and `instructions … --bags N`, so the PDF's bag numbers match the part lists.
+`--run` takes a finished run folder and `--model` an LDraw file (`.mpd` or `.ldr`). With `--run`, the parts are split into
+bags that follow the building instructions: bag 1 holds the parts for the first steps, bag 2 the next steps, and so on, with
+about the same number of pieces in each. The number of bags is chosen by the size of the build: one bag up to 200 pieces, then
+about one per 150. `--bags N` sets the number yourself and `--bag-pieces N` changes the target of 150. More than one bag runs
+the folder's `build.py`, with the same checks as `instructions`, to get the step order; one bag only reads `model.mpd`.
+`instructions` chooses the same way, so the PDF's bag numbers match the part lists: give both commands the same `--bags` or
+`--bag-pieces` if you give either. Leave `--by` at its default, or the bags are merged or split differently; with another
+`--by` and no `--bags N`, no bags are made. The PDF that `run` and `run-modules` make has no bag marks; run
+`instructions` on the run folder to add them.
 
 ## What a run folder contains
 
@@ -254,11 +258,11 @@ Full detail, including compare and by-sections folders: [docs/outputs.md](docs/o
 | `brickmagination doctor` | check the setup; no API call, no cost |
 | `brickmagination run PROMPT [--image FILE]` | brief, build loop, then the instructions PDF |
 | `brickmagination build PROMPT [--image FILE]` | the same without the PDF |
-| `brickmagination instructions RUN_FOLDER` | make the PDF from an existing run (`--bags N` shows which bag to open at each step); no model call |
+| `brickmagination instructions RUN_FOLDER` | make the PDF from an existing run; a build over 200 pieces shows which bag to open at each step (`--bags N`, `--bag-pieces N`); no model call |
 | `brickmagination compare PROMPT --models a,b` | build the same prompt with several models; writes `comparison.md` and a contact sheet |
 | `brickmagination refine RUN_FOLDER` | review rounds: the model revises a finished run; a revision is kept only if it is valid and the measured scores improve |
 | `brickmagination inventory --sets 31108-1 10698-1` | make a palette from the sets you own (see below); no model call |
-| `brickmagination order --parts parts.csv` (or `--run`, `--model`, `--set`) | Brickwith part lists from a parts CSV, a finished run (`--bags N` splits it into bags), a model file or an official set (see "Order the parts"); no model call |
+| `brickmagination order --parts parts.csv` (or `--run`, `--model`, `--set`) | Brickwith part lists from a parts CSV, a finished run (split into bags by size; `--bags N`, `--bag-pieces N`), a model file or an official set (see "Order the parts"); no model call |
 | `brickmagination run-modules PROMPT` | experimental: plan modules, build each, join them, then the PDF |
 | `python -m brickmagination.review RUN_FOLDER` | measured review of a build (symmetry, depth, proportions, holes, strays); no model call |
 

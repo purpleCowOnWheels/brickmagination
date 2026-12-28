@@ -217,8 +217,10 @@ def main(argv: list[str] | None = None, prog: str = "bmag.py") -> int:
     p.add_argument("--title")
     p.add_argument("--steps-per-page", type=int, choices=tuple(LAYOUTS), default=DEFAULT_STEPS_PER_PAGE,
                    help="instruction steps on each PDF page (default: %(default)s)")
-    p.add_argument("--bags", type=int, default=1, help="show which of N bags to open at each step, split as `order --run "
-                                                     "... --bags N` splits the parts (default: %(default)s, no bags)")
+    p.add_argument("--bags", default="auto", metavar="N",
+                   help="show which of N bags to open at each step, split as `order --run ... --bags N` splits the parts; "
+                        "auto chooses by the size of the build (default: %(default)s)")
+    p.add_argument("--bag-pieces", type=int, metavar="N", help="pieces per bag that auto aims for (default: 150)")
     p = sub.add_parser("review", help="measured review of a build; no model call")
     p.add_argument("run_dir")
     from .inventory import add_arguments
@@ -263,8 +265,11 @@ def main(argv: list[str] | None = None, prog: str = "bmag.py") -> int:
             ok = r["accepted"]
         elif a.cmd == "instructions":
             from .booklet import make_booklet
+            from .order_build import bag_options
 
-            r, ok = make_booklet(_run_dir(a.run_dir), a.title, steps_per_page=a.steps_per_page, bags=a.bags), True
+            bags, bag_pieces = bag_options(a.bags, a.bag_pieces)
+            r, ok = make_booklet(_run_dir(a.run_dir), a.title, steps_per_page=a.steps_per_page, bags=bags,
+                                 bag_pieces=bag_pieces), True
         else:
             from .review import review
 
