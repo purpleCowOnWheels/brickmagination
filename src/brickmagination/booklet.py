@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 
 from .engine import NONCE_PRELUDE, NONCE_VAR, new_marker, report_from, scrubbed_env
-from .layouts import DEFAULT_STEPS_PER_PAGE
+from .layouts import DEFAULT_STEPS_PER_PAGE, DEFAULT_ZOOM
 from .palette import write_palette
 from .progress import CHILD_ENV, progress, relay, seconds
 
@@ -24,11 +24,12 @@ import json, runpy, sys
 from pathlib import Path
 import brickagent
 from brickmagination.instructions import make_instructions
-script, out, title, ref, per_page, bags, bag_pieces = sys.argv[1:8]
+script, out, title, ref, per_page, zoom, bags, bag_pieces = sys.argv[1:9]
 model = runpy.run_path(script, run_name="build_script")["build"]()
 brickagent.check(model)
 info = make_instructions(model, out, title, ref or None, steps_per_page=int(per_page),
-                         bags=None if bags == "auto" else int(bags), bag_pieces=int(bag_pieces))
+                         bags=None if bags == "auto" else int(bags), bag_pieces=int(bag_pieces),
+                         zoom=zoom)
 print("{_MARK}" + _NONCE + ":" + json.dumps({{k: str(v) if isinstance(v, Path) else v for k, v in info.items()}}))
 """
 
@@ -44,7 +45,7 @@ def resolve_run(path: str | Path) -> Path:
 
 def make_booklet(run: str | Path, title: str | None = None, reference: str | Path | None = None,
                  timeout: float = 3600, steps_per_page: int = DEFAULT_STEPS_PER_PAGE, bags: int | None = None,
-                 bag_pieces: int | None = None) -> dict:
+                 bag_pieces: int | None = None, zoom: str = DEFAULT_ZOOM) -> dict:
     """`bags` None chooses the bag count by the size of the build; `bag_pieces` is what that aims for."""
     from .order_build import DEFAULT_BAG_PIECES  # here: order_build imports this module
 
@@ -77,7 +78,7 @@ def make_booklet(run: str | Path, title: str | None = None, reference: str | Pat
     # -I: the run folder is the cwd and holds model-written files; isolated mode keeps it (and PYTHON* variables) off sys.path
     code, stdout, stderr, timed_out = _run_streaming(
         [sys.executable, "-I", "-c", _RUNNER, str(d / "build.py"), str(d), title[:60], str(reference or ""),
-         str(steps_per_page), "auto" if bags is None else str(bags),
+         str(steps_per_page), zoom, "auto" if bags is None else str(bags),
          str(DEFAULT_BAG_PIECES if bag_pieces is None else bag_pieces)],
         cwd=d, env=env, timeout=timeout)
     err = "\n".join(ln for ln in stderr.splitlines() if not ln.startswith("pybullet"))

@@ -96,8 +96,9 @@ bmag instructions RUN
 cover and a parts list, and all parts by size and colour at the end. It puts 4 steps on a page; `--steps-per-page` takes 1, 2,
 4, 6 or 8. A build over 200 pieces is split into bags, about one per 150 pieces, and each step shows its bag, with "Open
 bag N" on a bag's first step. `--bags N` sets the number yourself (1 for none) and `--bag-pieces N` changes the target of 150.
-A big model takes
-a few minutes.
+Where a step's new parts
+cover a small area of the model, its pictures are close-ups of that area; `--zoom off` shows the whole model on every step.
+A big model takes a few minutes.
 
 Optional: `bmag review RUN` prints measured scores (symmetry, depth, proportions, holes, strays). Treat them as hints for a
 revision. Keep a revision only if it is still valid and looks better.

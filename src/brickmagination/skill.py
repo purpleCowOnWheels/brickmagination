@@ -35,7 +35,7 @@ from pathlib import Path
 
 from .buildtools import ANGLES, cap_from_brief, is_valid, render, sheet, slugify
 from .engine import run_build_script
-from .layouts import DEFAULT_STEPS_PER_PAGE, LAYOUTS
+from .layouts import DEFAULT_STEPS_PER_PAGE, DEFAULT_ZOOM, LAYOUTS, ZOOMS
 from .palette import palette_for, pieces_available, summary, write_palette_data
 
 STATE = "skill_state.json"  # version counter, last report and last valid version; lives in the run folder
@@ -221,6 +221,9 @@ def main(argv: list[str] | None = None, prog: str = "bmag.py") -> int:
                    help="show which of N bags to open at each step, split as `order --run ... --bags N` splits the parts; "
                         "auto chooses by the size of the build (default: %(default)s)")
     p.add_argument("--bag-pieces", type=int, metavar="N", help="pieces per bag that auto aims for (default: 150)")
+    p.add_argument("--zoom", choices=ZOOMS, default=DEFAULT_ZOOM,
+                   help="auto shows each step of a big build as a close-up of its new parts; off always shows the whole "
+                        "model (default: %(default)s)")
     p = sub.add_parser("review", help="measured review of a build; no model call")
     p.add_argument("run_dir")
     from .inventory import add_arguments
@@ -269,7 +272,7 @@ def main(argv: list[str] | None = None, prog: str = "bmag.py") -> int:
 
             bags, bag_pieces = bag_options(a.bags, a.bag_pieces)
             r, ok = make_booklet(_run_dir(a.run_dir), a.title, steps_per_page=a.steps_per_page, bags=bags,
-                                 bag_pieces=bag_pieces), True
+                                 bag_pieces=bag_pieces, zoom=a.zoom), True
         else:
             from .review import review
 

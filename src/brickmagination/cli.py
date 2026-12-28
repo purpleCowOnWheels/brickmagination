@@ -10,7 +10,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .agent import run_build, slugify
-from .layouts import DEFAULT_STEPS_PER_PAGE, LAYOUTS
+from .layouts import DEFAULT_STEPS_PER_PAGE, DEFAULT_ZOOM, LAYOUTS, ZOOMS
 from .progress import progress
 from .providers import safe_model
 
@@ -63,8 +63,14 @@ def add_bag_options(p: argparse.ArgumentParser) -> None:
     p.add_argument("--bag-pieces", type=int, metavar="N", help="pieces per bag that auto aims for (default: 150)")
 
 
+def add_zoom_option(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--zoom", choices=ZOOMS, default=DEFAULT_ZOOM,
+                   help="auto shows each step of a big build as a close-up of its new parts; off always shows the whole "
+                        "model (default: %(default)s)")
+
+
 def add_instructions(r: dict, out: Path, steps_per_page: int = DEFAULT_STEPS_PER_PAGE, bags: int | None = None,
-                     bag_pieces: int | None = None) -> dict:
+                     bag_pieces: int | None = None, zoom: str = DEFAULT_ZOOM) -> dict:
     """After a valid build, make the PDF in the run folder and record it in result.json."""
     from .booklet import make_booklet
 
@@ -74,7 +80,7 @@ def add_instructions(r: dict, out: Path, steps_per_page: int = DEFAULT_STEPS_PER
     else:
         try:
             t = time.time()
-            info = make_booklet(d, steps_per_page=steps_per_page, bags=bags, bag_pieces=bag_pieces)
+            info = make_booklet(d, steps_per_page=steps_per_page, bags=bags, bag_pieces=bag_pieces, zoom=zoom)
             r["instructions"] = {"pdf": info["pdf"], "pages": info["pages"], "steps": info["steps"],
                                  "seconds": round(time.time() - t, 1)}
         except Exception as e:  # keep the build result even if the booklet fails
@@ -122,6 +128,7 @@ def _main(argv: list[str] | None = None) -> int:
         if name == "run":
             add_steps_per_page(p)
             add_bag_options(p)
+            add_zoom_option(p)
         if name in ("build", "run"):
             p.add_argument("--model", default=DEFAULT_MODEL, help="provider:model, e.g. anthropic:claude-opus-5-5, or a bare gemini-*/claude-*/gpt-* name "
                                                            "(default: %(default)s, needs a paid Gemini key; see docs/models.md)")
@@ -142,6 +149,7 @@ def _main(argv: list[str] | None = None) -> int:
     ip.add_argument("--image", help="reference image for the cover (default: the run's reference.*)")
     add_steps_per_page(ip)
     add_bag_options(ip)
+    add_zoom_option(ip)
     rp = sub.add_parser("refine", help="review rounds on a finished run folder: model revises, kept only if scores improve")
     rp.add_argument("run_dir")
     rp.add_argument("--model", help="default: the run's own model (result.json)")
@@ -164,6 +172,7 @@ def _main(argv: list[str] | None = None) -> int:
     mp.add_argument("--no-instructions", action="store_true", help="skip the PDF")
     add_steps_per_page(mp)
     add_bag_options(mp)
+    add_zoom_option(mp)
 
     from .progress import ENV_VAR, LEVELS, set_level
 
@@ -207,7 +216,7 @@ def _main(argv: list[str] | None = None) -> int:
         r = run_modules(a.prompt, a.model, max_parts=a.max_parts, max_cost=a.max_cost, out=a.out, stock=a.stock, palette=a.palette,
                         max_turns=a.max_turns)
         if not a.no_instructions:
-            r = add_instructions(r, Path(a.out), a.steps_per_page, bags, bag_pieces)
+            r = add_instructions(r, Path(a.out), a.steps_per_page, bags, bag_pieces, a.zoom)
         print(json.dumps(r, indent=1, default=str))
         return 0 if r["valid"] else 1
     if a.cmd == "refine":
@@ -220,7 +229,8 @@ def _main(argv: list[str] | None = None) -> int:
         return 0
     if a.cmd == "instructions":
         from .booklet import make_booklet
-        info = make_booklet(a.path, a.title, a.image, steps_per_page=a.steps_per_page, bags=bags, bag_pieces=bag_pieces)
+        info = make_booklet(a.path, a.title, a.image, steps_per_page=a.steps_per_page, bags=bags, bag_pieces=bag_pieces,
+                            zoom=a.zoom)
         print(json.dumps(info, indent=1))
         return 0
     a.prompt = a.prompt or a.prompt_pos
@@ -233,7 +243,7 @@ def _main(argv: list[str] | None = None) -> int:
     if a.cmd in ("build", "run"):
         r = run_build(a.prompt, a.model, out=a.out, **kw)
         if a.cmd == "run":
-            r = add_instructions(r, Path(a.out), a.steps_per_page, bags, bag_pieces)
+            r = add_instructions(r, Path(a.out), a.steps_per_page, bags, bag_pieces, a.zoom)
         print(json.dumps(r, indent=1, default=str))
         return 0 if r["valid"] else 1
     folder = Path(a.out) / f"{datetime.now():%Y%m%d-%H%M%S}-compare-{slugify(a.prompt or 'image')}"
