@@ -107,6 +107,13 @@ If the user has a parts CSV (`part`, `colour`, `quantity`, optional `group`) and
 `bmag order --parts FILE [--out DIR] [--by group|all|part|part-colour]` writes Rebrickable-format part lists for Brickwith, one
 per group. Tell them to upload each list as its own part list, so each is packed as a separate bag.
 
+`bmag order-fill [DIR]` can do those uploads in a browser window and add each list to the shopping bag. Run it only when the
+user asks, and tell them first: it uploads their part lists to brickwith.com, it stops before checkout (they sign in and pay
+themselves), and Brickwith may change its site and break it. It needs Playwright and a Chromium browser:
+`uv run --with playwright playwright install chromium` once, then
+`uv run --with playwright "${CLAUDE_SKILL_DIR}/scripts/bmag.py" order-fill [DIR] [--copies N]`. The command waits until the
+user closes the window, so run it in the background.
+
 ## Limits to tell the user when relevant
 
 - Basic parts only: bricks, plates, tiles, simple slopes and round parts, in about twelve colours. No minifigures, printed
