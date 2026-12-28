@@ -124,7 +124,8 @@ def _main(argv: list[str] | None = None) -> int:
     add_inventory_arguments(sub.add_parser("inventory", help="make a palette.json from the sets you own (Rebrickable or a local file)"))
     from .order import add_arguments as add_order_arguments
 
-    add_order_arguments(sub.add_parser("order", help="write Brickwith part lists from a parts CSV (no network)"))
+    add_order_arguments(sub.add_parser("order", help="write Brickwith part lists from a parts list, one of this project's "
+                                                    "builds, a model file or a set number (only --set uses the network)"))
     sub.add_parser("doctor", help="check Python, brickagent, BrickNet meshes, LPub3D and the API key (no API call, no cost)")
     ip = sub.add_parser("instructions", help="make the instructions PDF from an existing run folder (no model call)")
     ip.add_argument("path", help="run folder, or its build.py / model.mpd")
