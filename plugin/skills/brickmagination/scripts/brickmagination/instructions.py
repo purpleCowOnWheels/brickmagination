@@ -14,16 +14,17 @@ from pathlib import Path
 import brickagent
 import numpy as np
 from brickagent import Placed, catalog
-from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps
 from pypdf import PdfReader, PdfWriter
 
-from . import lpub, lpub_batch
+from . import framing, lpub, lpub_batch
 from .progress import say, seconds
-from .layouts import DEFAULT_STEPS_PER_PAGE, LAYOUTS
+from .layouts import DEFAULT_STEPS_PER_PAGE, DEFAULT_ZOOM, LAYOUTS, ZOOMS
 from .order_build import DEFAULT_BAG_PIECES, auto_bags, bag_of_step, describe_bags
 
 RENDER = 1600  # side of the square step renders in pixels
 DEFAULT_CAP = 8
+CAPTION = 28  # height of the "back" caption under a step's pictures
 EPS = 0.5  # LDU tolerance when comparing heights
 LINK = 80  # LDU: parts with a wider gap than this (4 studs) on the table plan never share a step
 SPREAD = 320  # LDU: how far one step may reach along x or z (16 studs), or SPREAD_PARTS times its longest part
@@ -332,14 +333,22 @@ def prepend_cover(cover_png: Path, pdf: Path) -> int:
 
 # ---------------------------------------------------------------- own booklet (default backend)
 
-def fixed_camera(flat, angles=(30, 45), fov: float = 30) -> list[str]:
-    """LPub3D arguments for one camera that frames the whole finished model, used for every step."""
+FOV = 30
+
+
+def camera_position(flat, angles=(30, 45), fov: float = FOV) -> tuple[np.ndarray, np.ndarray]:
+    """(position, target) of the one camera that frames the whole finished model."""
     box = np.array([_bounds(p) for p in flat])
     lo, hi = box[:, 0].min(0), box[:, 1].max(0)
     centre, radius = (lo + hi) / 2, float(np.linalg.norm(hi - lo)) / 2
     lat, lon = (math.radians(a) for a in angles)
     direction = np.array([math.cos(lat) * math.sin(lon), -math.sin(lat), math.cos(lat) * math.cos(lon)])
-    pos = centre + direction * radius / math.sin(math.radians(fov / 2)) * 1.05
+    return centre + direction * radius / math.sin(math.radians(fov / 2)) * 1.05, centre
+
+
+def fixed_camera(flat, angles=(30, 45), fov: float = FOV) -> list[str]:
+    """LPub3D arguments for that camera, used for every step."""
+    pos, centre = camera_position(flat, angles, fov)
     nums = [*pos, *centre, 0, -1, 0]
     return ["--fov", str(fov), "--camera-position-ldraw", *[f"{v:.1f}" for v in nums]]
 
@@ -467,18 +476,22 @@ def _prime_thumbnails(flat, steps, cache: Path, work: Path, timeout: float) -> f
 
 
 def build_booklet(flat, steps, title: str, cover_png: Path, pdf: Path, out: Path, work: Path, *, angles, timeout: float,
-                  size=(1240, 1754), steps_per_page: int = DEFAULT_STEPS_PER_PAGE, bags: int = 1) -> dict:
+                  size=(1240, 1754), steps_per_page: int = DEFAULT_STEPS_PER_PAGE, bags: int = 1,
+                  zoom: str = DEFAULT_ZOOM) -> dict:
     """Render each step through LPub3D's fast image path with one fixed camera and compose the pages ourselves.
 
     Every step is drawn twice, from the front corner and from the opposite back corner, so parts on the far side show.
     Parts from earlier steps are washed toward white; the parts added in this step keep their true colour.
     `steps_per_page` picks the grid (see LAYOUTS); a parts-by-colour inventory closes the booklet.
     With `bags` > 1 each step shows its bag, split as `order --run --bags` splits the parts.
+    With `zoom` "auto" a step whose new parts are a small area of a big model shows a close-up of that area (see
+    framing); "off" always shows the whole model.
     """
     bag_of = bag_of_step([len(step.parts) for step in steps], bags)
     W, H = size
     timings = {"steps": [], "batched": True}
     views = []  # one (renders, new-part masks, crop box) per camera: the usual corner, then the opposite one
+    looks = []  # per camera, for close-ups: (camera, drawn box of each step's picture)
     for name, view_angles in (("front", angles), ("back", (angles[0], angles[1] + 180))):
         camera = fixed_camera(flat, view_angles)
         folder = work / name
@@ -494,7 +507,9 @@ def build_booklet(flat, steps, title: str, cover_png: Path, pdf: Path, out: Path
             renders, news, single = _single_step_renders(flat, steps, title, camera, folder, timeout)
             timings["steps"] += single
             timings["batched"] = False
-        boxes = [b for b in map(_ink_box, renders) if b]
+        inks = [_ink_box(r) for r in renders]
+        boxes = [b for b in inks if b]
+        looks.append((camera_position(flat, view_angles), inks))
         pad = 24
         union = (max(min(b[0] for b in boxes) - pad, 0), max(min(b[1] for b in boxes) - pad, 0),
                  min(max(b[2] for b in boxes) + pad, RENDER), min(max(b[3] for b in boxes) + pad, RENDER))
@@ -536,6 +551,26 @@ def build_booklet(flat, steps, title: str, cover_png: Path, pdf: Path, out: Path
         pages.append(page)
         return page, draw
 
+    corners = {}  # part index -> the eight corners of its box
+    if zoom != "off":
+        corners = {k: np.array(list(product(*zip(*_bounds(flat[k]))))) for step in steps for k in step.parts}
+
+    def close_up(i: int, room: int):
+        """framing.frame for step i, whose pictures have `room` pixels of height, or None for the whole model."""
+        if zoom == "off":
+            return None
+        points = np.concatenate([corners[k] for k in steps[i].parts])
+        regions, drawn = [], []
+        for camera, inks in looks:
+            ink = inks[i]
+            if ink is None:
+                return None
+            ink = (max(ink[0] - 12, 0), max(ink[1] - 12, 0), min(ink[2] + 12, RENDER), min(ink[3] + 12, RENDER))
+            drawn.append(ink)
+            regions.append(framing.region(framing.project(points, camera, FOV, RENDER), ink,
+                                          framing.pixels_per_ldu(camera, FOV, RENDER)))
+        return framing.frame(regions, drawn, (panel_w - 30, room - CAPTION - 16), scale)
+
     for i, step in enumerate(steps):
         slot = i % steps_per_page
         if slot == 0:
@@ -557,21 +592,33 @@ def build_booklet(flat, steps, title: str, cover_png: Path, pdf: Path, out: Path
             cx, cy = x + strip_x + (k % per_row) * cell, y + 18 + (k // per_row) * row_h
             page.paste(thumb, (cx + (cell - 16 - thumb.width) // 2, cy + (row_h - count_px - 18 - thumb.height) // 2))
             d.text((cx + 6, cy + row_h - count_px - 14), f"{count}x", font=label, fill="#1a1a1a")
-        pictures = []
-        for renders, news, union in views:
-            picture = fade_old(renders[i], news[i]).crop(union)
-            pictures.append(picture.resize((round(picture.width * scale), round(picture.height * scale)), Image.LANCZOS))
         room = y + panel_h - bottom
-        if beside >= stacked:
-            px = x + (panel_w - sum(v.width for v in pictures)) // 2
-            places = [(px, bottom + (room - pictures[0].height) // 2),
-                      (px + pictures[0].width, bottom + (room - pictures[1].height) // 2)]
+        near = close_up(i, room)
+        step_scale, side_by_side, windows = near or (scale, beside >= stacked, [union for _, _, union in views])
+        gap = 8 if near else 0
+        tall = room - CAPTION if near else room  # a close-up fills its space, so keep the "back" caption clear of it
+        pictures = []
+        for (renders, news, _), window in zip(views, windows):
+            picture = fade_old(renders[i], news[i])
+            if near:  # a window can reach past the render; that is paper, not the black that crop() fills with
+                picture = ImageOps.expand(picture, border=RENDER, fill="white")
+                window = tuple(v + RENDER for v in window)
+            picture = picture.crop(window)
+            pictures.append(picture.resize((round(picture.width * step_scale), round(picture.height * step_scale)),
+                                           Image.LANCZOS))
+        if side_by_side:
+            px = x + (panel_w - sum(v.width for v in pictures) - gap) // 2
+            places = [(px, bottom + (tall - pictures[0].height) // 2),
+                      (px + pictures[0].width + gap, bottom + (tall - pictures[1].height) // 2)]
         else:
-            py = bottom + (room - sum(v.height for v in pictures)) // 2
+            py = bottom + (tall - sum(v.height for v in pictures) - gap) // 2
             places = [(x + (panel_w - pictures[0].width) // 2, py),
-                      (x + (panel_w - pictures[1].width) // 2, py + pictures[0].height)]
+                      (x + (panel_w - pictures[1].width) // 2, py + pictures[0].height + gap)]
         for picture, place in zip(pictures, places):
             page.paste(picture, place)
+            if near:  # an edge shows that this is a close-up, cut out of the model
+                d.rectangle((place[0], place[1], place[0] + picture.width - 1, place[1] + picture.height - 1),
+                            outline="#c4c4c4", width=2)
         under = min(places[1][1] + pictures[1].height + 4, y + panel_h - 30)  # the model sits low in its box early on
         d.text((places[1][0] + pictures[1].width // 2 - 24, under), "back", font=caption, fill="#777777")
 
@@ -661,15 +708,18 @@ def make_instructions(model, out_dir, title: str, reference_image=None, *, cap: 
                       angles=(30, 45), scale: float | None = None,
                       views=("home", "front", "back"), timeout: float = 180, keep_work: bool = False,
                       backend: str = "own", steps_per_page: int = DEFAULT_STEPS_PER_PAGE, bags: int | None = None,
-                      bag_pieces: int = DEFAULT_BAG_PIECES) -> dict:
+                      bag_pieces: int = DEFAULT_BAG_PIECES, zoom: str = DEFAULT_ZOOM) -> dict:
     """Build `<out_dir>/<slug>.mpd`, `_cover.png` and `_instructions.pdf` from a checked model.
 
     With `bags` > 1 the pages say which bag to open when (the "own" backend only). `bags` None chooses by the number of pieces
-    (see auto_bags; one bag with another backend).
+    (see auto_bags; one bag with another backend). `zoom` "auto" shows close-ups of each step's new parts in a big model
+    ("own" backend only), "off" the whole model on every step.
     Returns the paths plus the step count, page count and LPub3D timings in seconds.
     """
     if steps_per_page not in LAYOUTS:
         raise ValueError(f"steps_per_page must be one of {', '.join(map(str, LAYOUTS))}, not {steps_per_page}")
+    if zoom not in ZOOMS:
+        raise ValueError(f"zoom must be one of {', '.join(ZOOMS)}, not {zoom!r}")
     if bags is not None and bags < 1:
         raise ValueError(f"bags must be at least 1, not {bags}")
     if bags is not None and bags > 1 and backend != "own":
@@ -708,7 +758,7 @@ def make_instructions(model, out_dir, title: str, reference_image=None, *, cap: 
         compose_cover(title, pngs, parts_list(flat), cover, reference=ref,
                       note=f"Built in {used} bags" if used > 1 else "")
         booklet = build_booklet(flat, steps, title, cover, pdf, out, work, angles=angles, timeout=timeout,
-                                steps_per_page=steps_per_page, bags=bags)
+                                steps_per_page=steps_per_page, bags=bags, zoom=zoom)
         timings.update({"step_renders": booklet["steps"], "part_thumbnails": booklet["parts"]})
         pages = booklet["total_pages"]
     else:  # LPub3D's own exporter; never pass fade flags (they persist in the user's LPub3D preferences)
