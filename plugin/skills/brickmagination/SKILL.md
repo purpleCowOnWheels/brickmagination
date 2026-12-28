@@ -111,6 +111,11 @@ To order a build you made, use `bmag order --run RUN` (or `--model FILE` for an 
 With `--run`, `--bags N` splits the parts into N bags that follow the instruction steps, first steps in bag 1; it runs
 `build.py` to get the step order. Keep the default `--by group` when using bags.
 
+To order the parts of an official set instead, use `bmag order --set 31108-1 [--out DIR]`. It reads the set from Rebrickable
+(it needs `REBRICKABLE_API_KEY` in the environment or `.env` unless the set is cached; `--refresh` fetches again). Pass on the
+notes it prints: spare parts and minifigures are not ordered, printed parts and stickers may not be available, and any part
+skipped for its colour is named.
+
 ## Limits to tell the user when relevant
 
 - Basic parts only: bricks, plates, tiles, simple slopes and round parts, in about twelve colours. No minifigures, printed

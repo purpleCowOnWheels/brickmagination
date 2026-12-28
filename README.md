@@ -193,7 +193,14 @@ already sorted into bags.
 
 ```
 brickmagination order --parts parts.csv
+brickmagination order --set 31108-1
 ```
+
+`--set` orders the parts of an official set. The parts list comes from Rebrickable, with the same free `REBRICKABLE_API_KEY` as
+`inventory` (see "Build only from bricks you own") and the same cache in `inventory/cache/`, so a rerun works offline
+(`--refresh` fetches again). Every part of the set is ordered, not only the basic shapes. Spare parts are left out, and
+minifigures are not ordered. Printed parts and stickers may not be available at Brickwith; its upload page lists anything it
+cannot match. A part whose colour has no LDraw colour code is not ordered, and the command tells you which.
 
 `parts.csv` needs a header row with `part` (LDraw number), `colour` or `color` (LDraw code or name), `quantity` or `qty`, and
 optionally `group` or `bag`:
@@ -250,7 +257,7 @@ Full detail, including compare and by-sections folders: [docs/outputs.md](docs/o
 | `brickmagination compare PROMPT --models a,b` | build the same prompt with several models; writes `comparison.md` and a contact sheet |
 | `brickmagination refine RUN_FOLDER` | review rounds: the model revises a finished run; a revision is kept only if it is valid and the measured scores improve |
 | `brickmagination inventory --sets 31108-1 10698-1` | make a palette from the sets you own (see below); no model call |
-| `brickmagination order --parts parts.csv` | Brickwith part lists from a parts CSV (see "Order the parts"); no model call |
+| `brickmagination order --parts parts.csv` or `--set 31108-1` | Brickwith part lists from a parts CSV or an official set (see "Order the parts"); no model call |
 | `brickmagination run-modules PROMPT` | experimental: plan modules, build each, join them, then the PDF |
 | `python -m brickmagination.review RUN_FOLDER` | measured review of a build (symmetry, depth, proportions, holes, strays); no model call |
 

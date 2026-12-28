@@ -1,7 +1,8 @@
 """Order writer: turn a list of parts into upload-ready part lists for Brickwith (brickwith.com, the Gobricks shop).
 
 One Rebrickable-format CSV is written per group, plus order_summary.csv. Brickwith packs each uploaded part list as its own
-bag, so one file per group is how the parts arrive already separated. Nothing here uses the network.
+bag, so one file per group is how the parts arrive already separated. Only `--set` uses the network
+(see order_set.py).
 """
 
 from __future__ import annotations
@@ -13,7 +14,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from .inventory import NOT_REAL_COLOURS, _norm_colour, colour_tables
+from .inventory import KEY_VAR, NOT_REAL_COLOURS, InventoryError, _norm_colour, colour_tables
 from .palette import load_config
 
 DEFAULT_OUT = Path("orders") / "order"
@@ -26,6 +27,11 @@ LIST_RE = re.compile(r"(\d{2}|[1-9]\d{2})_[a-z0-9_]*\.csv")  # NN_<slug>.csv, th
 # data. Every other part passes through unchanged; Brickwith's upload page reports anything it cannot match.
 REBRICKABLE_PARTS = {"3023b": "3023", "3665a": "3665"}
 
+# LDraw colour code -> Rebrickable colour ID, only where they differ. Verified against Brickwith's own colour table: these are
+# the only differences among the 63 colours Brickwith sells. Every other colour passes through unchanged. Apply once, never
+# chained (330 -> 326 and 326 -> 158 overlap).
+REBRICKABLE_COLOURS = {353: 1050, 330: 326, 326: 158, 37: 45, 57: 182, 43: 41}
+
 
 @dataclass(frozen=True)
 class Line:
@@ -33,6 +39,7 @@ class Line:
     colour: int     # LDraw colour code, e.g. 4 for red
     qty: int        # > 0
     group: str = "" # optional group / bag name
+    rb_colour: int | None = None  # Rebrickable colour ID when the source knows it; overrides the LDraw-to-Rebrickable lookup
 
 
 @dataclass
@@ -112,13 +119,14 @@ def _colour_name(code: int) -> str:
 
 
 def group_lines(lines: list[Line], by: str = "group") -> dict[str, list[Line]]:
-    """{group name: lines}, groups in order of first appearance, equal (part, colour) lines in a group added together.
+    """{group name: lines}, groups in order of first appearance, equal (part, colour, rb_colour) lines in a group added
+    together.
 
     Each returned line carries the name of the group it is in.
     """
     if by not in BY_CHOICES:
         raise ValueError(f"unknown grouping {by!r}; use one of: {', '.join(BY_CHOICES)}")
-    totals: dict[str, dict[tuple[str, int], int]] = {}
+    totals: dict[str, dict[tuple[str, int, int | None], int]] = {}
     for line in lines:
         if by == "group":
             name = line.group or DEFAULT_GROUP
@@ -129,8 +137,9 @@ def group_lines(lines: list[Line], by: str = "group") -> dict[str, list[Line]]:
         else:
             name = f"{_part_name(line.part)} {_colour_name(line.colour)}"
         group = totals.setdefault(name, {})
-        group[line.part, line.colour] = group.get((line.part, line.colour), 0) + line.qty
-    return {name: [Line(p, c, q, name) for (p, c), q in group.items()] for name, group in totals.items()}
+        key = line.part, line.colour, line.rb_colour
+        group[key] = group.get(key, 0) + line.qty
+    return {name: [Line(p, c, q, name, rb) for (p, c, rb), q in group.items()] for name, group in totals.items()}
 
 
 # ---------------------------------------------------------------------------------------------------- output
@@ -156,21 +165,26 @@ def write_order(lines: list[Line], out_dir: str | Path, by: str = "group") -> Or
         if old.is_file() and (old.name == SUMMARY_NAME or LIST_RE.fullmatch(old.name)):
             old.unlink()
 
-    files, summary_rows, pieces = [], [], 0
+    files, summary_rows, list_lines, pieces = [], [], 0, 0
     for n, (name, group) in enumerate(groups.items(), 1):
-        totals: dict[tuple[str, int], int] = {}
+        totals: dict[tuple[str, int], int] = {}  # by LDraw colour, for the summary
+        listed: dict[tuple[str, int], int] = {}  # by the colour ID written to the list
         for line in group:  # two LDraw numbers can be one Rebrickable part
-            key = rebrickable_part(line.part), line.colour
-            totals[key] = totals.get(key, 0) + line.qty
+            part = rebrickable_part(line.part)
+            colour_id = line.rb_colour if line.rb_colour is not None else REBRICKABLE_COLOURS.get(line.colour, line.colour)
+            totals[part, line.colour] = totals.get((part, line.colour), 0) + line.qty
+            listed[part, colour_id] = listed.get((part, colour_id), 0) + line.qty
         rows = sorted(totals.items(), key=lambda kv: (-kv[1], kv[0]))
+        list_rows = sorted(listed.items(), key=lambda kv: (-kv[1], kv[0]))
         path = out / f"{n:02d}_{_slug(name)}.csv"
-        _write_csv(path, ["Part", "Color", "Quantity"], [[part, colour, qty] for (part, colour), qty in rows])
+        _write_csv(path, ["Part", "Color", "Quantity"], [[part, colour_id, qty] for (part, colour_id), qty in list_rows])
         files.append(path)
         summary_rows += [[path.name, name, part, _colour_name(colour), colour, qty] for (part, colour), qty in rows]
+        list_lines += len(list_rows)
         pieces += sum(totals.values())
     summary = out / SUMMARY_NAME
     _write_csv(summary, ["list_file", "group", "part", "colour", "colour_code", "quantity"], summary_rows)
-    return OrderResult(out, files, summary, len(files), len(summary_rows), pieces)
+    return OrderResult(out, files, summary, len(files), list_lines, pieces)
 
 
 # ---------------------------------------------------------------------------------------------------- command
@@ -180,8 +194,10 @@ def add_arguments(ap: argparse.ArgumentParser) -> None:
                      help="CSV with a header row: part, colour (LDraw code or name), quantity and optionally group")
     src.add_argument("--run", metavar="DIR", help="a finished run folder")
     src.add_argument("--model", metavar="FILE", help="an LDraw model file (.mpd or .ldr)")
+    src.add_argument("--set", metavar="NUM", help=f"set number, e.g. 31108-1 (needs {KEY_VAR} unless the set is cached)")
     ap.add_argument("--bags", type=int, default=1, metavar="N",
                     help="with --run: split into N bags that follow the building instructions (default: %(default)s)")
+    ap.add_argument("--refresh", action="store_true", help="with --set: fetch again even if a cached copy exists")
     ap.add_argument("--out", default=str(DEFAULT_OUT), metavar="DIR", help="folder for the part lists (default: %(default)s)")
     ap.add_argument("--by", choices=BY_CHOICES, default="group", help="how to split the lists (default: %(default)s)")
 
@@ -192,19 +208,32 @@ def run_order(a: argparse.Namespace) -> int:
     if a.bags != 1 and not a.run:
         print("brickmagination order: --bags only works with --run", file=sys.stderr)
         return 1
+    notes: list[str] = []
     try:
+        lines: list[Line] = []
         if a.parts:
             lines = read_parts_csv(a.parts)
         elif a.run:
             lines = lines_from_run(a.run, a.bags)
         elif a.model:
             lines = lines_from_model(a.model)
+        elif a.set:
+            from .order_set import lines_from_set, set_notes  # imported here: order_set imports this module
+            from .providers import load_var
+
+            skipped = []
+            lines = lines_from_set(a.set, key=load_var(KEY_VAR), refresh=a.refresh, skipped=skipped)
+            notes = set_notes(skipped)
+            if skipped and not lines:
+                raise ValueError(f"no parts to order: every part of the set was skipped. {notes[-1]}")
         res = write_order(lines, a.out, a.by)
-    except (OSError, RuntimeError, ValueError, csv.Error) as e:
+    except (OSError, RuntimeError, ValueError, csv.Error, InventoryError) as e:
         print(f"brickmagination order: {e}", file=sys.stderr)
         return 1
     print(f"Wrote {res.groups} part list(s), {res.lines} line(s), {res.pieces} piece(s) to {res.out_dir}")
     print("Upload each list at Brickwith's part-list upload page as its own part list, so each is packed as a separate bag.")
+    for note in notes:
+        print(note)
     return 0
 
 
