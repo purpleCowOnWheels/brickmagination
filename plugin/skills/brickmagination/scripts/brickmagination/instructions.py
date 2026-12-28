@@ -20,6 +20,7 @@ from pypdf import PdfReader, PdfWriter
 from . import lpub, lpub_batch
 from .progress import say, seconds
 from .layouts import DEFAULT_STEPS_PER_PAGE, LAYOUTS
+from .order_build import bag_of_step
 
 RENDER = 1600  # side of the square step renders in pixels
 DEFAULT_CAP = 8
@@ -165,7 +166,7 @@ def _fit(path: Path, box: int) -> Image.Image:
 
 
 def compose_cover(title: str, views: dict[str, Path], rows: list[tuple[str, int, int]], out: Path, *,
-                  reference: Path | None = None, size: tuple[int, int] = (1240, 1754)) -> Path:
+                  reference: Path | None = None, size: tuple[int, int] = (1240, 1754), note: str = "") -> Path:
     """Cover page: title, hero view beside the reference image (if any), two more angles, then the parts list."""
     W, H = size
     page = Image.new("RGB", size, "white")
@@ -176,6 +177,8 @@ def compose_cover(title: str, views: dict[str, Path], rows: list[tuple[str, int,
         draw.text((cx - w / 2, y), text, font=font, fill=fill)
 
     centred(title, int(H * 0.03), _font(64, bold=True))
+    if note:
+        centred(note, int(H * 0.03) + 82, _font(28), "#555555")
     names = list(views)
     hero, others = names[0], names[1:]
 
@@ -380,13 +383,15 @@ def _prime_thumbnails(flat, steps, cache: Path, work: Path, timeout: float) -> f
 
 
 def build_booklet(flat, steps, title: str, cover_png: Path, pdf: Path, out: Path, work: Path, *, angles, timeout: float,
-                  size=(1240, 1754), steps_per_page: int = DEFAULT_STEPS_PER_PAGE) -> dict:
+                  size=(1240, 1754), steps_per_page: int = DEFAULT_STEPS_PER_PAGE, bags: int = 1) -> dict:
     """Render each step through LPub3D's fast image path with one fixed camera and compose the pages ourselves.
 
     Every step is drawn twice, from the front corner and from the opposite back corner, so parts on the far side show.
     Parts from earlier steps are washed toward white; the parts added in this step keep their true colour.
     `steps_per_page` picks the grid (see LAYOUTS); a parts-by-colour inventory closes the booklet.
+    With `bags` > 1 each step shows its bag, split as `order --run --bags` splits the parts.
     """
+    bag_of = bag_of_step([len(step.parts) for step in steps], bags)
     W, H = size
     timings = {"steps": [], "batched": True}
     views = []  # one (renders, new-part masks, crop box) per camera: the usual corner, then the opposite one
@@ -457,6 +462,10 @@ def build_booklet(flat, steps, title: str, cover_png: Path, pdf: Path, out: Path
             d.rectangle((x, y, x + panel_w, y + panel_h), outline="#999999", width=2)
         d.text((x + 16, y + 10), str(i + 1), font=number, fill="#1a1a1a")
         bottom = y + 16 + strip_rows[i] * row_h
+        if bags > 1:  # in the column under the step number, left of the parts box
+            opens = i == 0 or bag_of[i] != bag_of[i - 1]
+            _bag_mark(d, bag_of[i], opens, (x + (strip_x - 8) // 2, d.textbbox((x + 16, y + 10), str(i + 1), font=number)[3] + 7),
+                      label if opens else caption)
         d.rectangle((x + strip_x - 8, y + 12, x + panel_w - 12, bottom), outline="#333333", width=3)
         for k, ((stem, color), count) in enumerate(sorted(kinds[i].items())):
             thumb = thumbnail(stem, color)
@@ -488,6 +497,16 @@ def build_booklet(flat, steps, title: str, cover_png: Path, pdf: Path, out: Path
     pages[0].save(pdf, "PDF", resolution=150, save_all=True, append_images=pages[1:])
     timings["total_pages"] = len(pages)
     return timings
+
+
+def _bag_mark(d: ImageDraw.ImageDraw, bag: int, opens: bool, at: tuple[float, float], font) -> None:
+    """Centred under `at`: a dark "Open bag N" box on a bag's first step, a quiet "bag N" on the rest."""
+    text = f"Open\nbag {bag}" if opens else f"bag {bag}"
+    style = {"font": font, "anchor": "ma", "align": "center", "spacing": 3}
+    if opens:
+        left, top, right, bottom = d.multiline_textbbox(at, text, **style)
+        d.rectangle((left - 6, top - 4, right + 6, bottom + 4), fill="#1a1a1a")
+    d.text(at, text, fill="white" if opens else "#777777", **style)
 
 
 def parts_by_size(flat) -> list[tuple[str, str, list[tuple[int, int]]]]:
@@ -557,13 +576,18 @@ def _parts_pages(flat, thumbnail, new_page, size) -> None:
 def make_instructions(model, out_dir, title: str, reference_image=None, *, cap: int = DEFAULT_CAP,
                       angles=(30, 45), scale: float | None = None,
                       views=("home", "front", "back"), timeout: float = 180, keep_work: bool = False,
-                      backend: str = "own", steps_per_page: int = DEFAULT_STEPS_PER_PAGE) -> dict:
+                      backend: str = "own", steps_per_page: int = DEFAULT_STEPS_PER_PAGE, bags: int = 1) -> dict:
     """Build `<out_dir>/<slug>.mpd`, `_cover.png` and `_instructions.pdf` from a checked model.
 
+    With `bags` > 1 the pages say which bag to open when (the "own" backend only).
     Returns the paths plus the step count, page count and LPub3D timings in seconds.
     """
     if steps_per_page not in LAYOUTS:
         raise ValueError(f"steps_per_page must be one of {', '.join(map(str, LAYOUTS))}, not {steps_per_page}")
+    if bags < 1:
+        raise ValueError(f"bags must be at least 1, not {bags}")
+    if bags > 1 and backend != "own":
+        raise ValueError(f"bags needs the own backend, not {backend}")
     out = Path(out_dir).resolve()
     out.mkdir(parents=True, exist_ok=True)
     slug = re.sub(r"[^a-zA-Z0-9]+", "_", title).strip("_").lower() or "model"
@@ -589,9 +613,11 @@ def make_instructions(model, out_dir, title: str, reference_image=None, *, cap: 
     cover = out / f"{slug}_cover.png"
     ref = Path(reference_image) if reference_image else None
     if backend == "own":
-        compose_cover(title, pngs, parts_list(flat), cover, reference=ref)
+        used = max(bag_of_step([len(s.parts) for s in steps], bags), default=1)  # fewer than asked if steps run out
+        compose_cover(title, pngs, parts_list(flat), cover, reference=ref,
+                      note=f"Built in {used} bags" if used > 1 else "")
         booklet = build_booklet(flat, steps, title, cover, pdf, out, work, angles=angles, timeout=timeout,
-                                steps_per_page=steps_per_page)
+                                steps_per_page=steps_per_page, bags=bags)
         timings.update({"step_renders": booklet["steps"], "part_thumbnails": booklet["parts"]})
         pages = booklet["total_pages"]
     else:  # LPub3D's own exporter; never pass fade flags (they persist in the user's LPub3D preferences)
