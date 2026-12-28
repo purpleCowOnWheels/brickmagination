@@ -105,6 +105,7 @@ def _run_steps(run_dir: Path, timeout: float) -> list[list[tuple[str, int]]]:
     """(part, colour) of each instruction step of a run, in the order of the instructions PDF.
 
     As for the PDF, the model is rebuilt by running build.py (checked, scrubbed environment, isolated mode).
+    This is a guard rail, not a sandbox (see SECURITY.md).
     """
     d = resolve_run(run_dir)
     problem = check_file(d / "build.py")  # model-written script: same static check as before any other run
