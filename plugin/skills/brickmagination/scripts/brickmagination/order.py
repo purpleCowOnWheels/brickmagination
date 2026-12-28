@@ -175,16 +175,32 @@ def write_order(lines: list[Line], out_dir: str | Path, by: str = "group") -> Or
 
 # ---------------------------------------------------------------------------------------------------- command
 def add_arguments(ap: argparse.ArgumentParser) -> None:
-    ap.add_argument("--parts", required=True, metavar="FILE",
-                    help="CSV with a header row: part, colour (LDraw code or name), quantity and optionally group")
+    src = ap.add_mutually_exclusive_group(required=True)
+    src.add_argument("--parts", metavar="FILE",
+                     help="CSV with a header row: part, colour (LDraw code or name), quantity and optionally group")
+    src.add_argument("--run", metavar="DIR", help="a finished run folder")
+    src.add_argument("--model", metavar="FILE", help="an LDraw model file (.mpd or .ldr)")
+    ap.add_argument("--bags", type=int, default=1, metavar="N",
+                    help="with --run: split into N bags that follow the building instructions (default: %(default)s)")
     ap.add_argument("--out", default=str(DEFAULT_OUT), metavar="DIR", help="folder for the part lists (default: %(default)s)")
     ap.add_argument("--by", choices=BY_CHOICES, default="group", help="how to split the lists (default: %(default)s)")
 
 
 def run_order(a: argparse.Namespace) -> int:
+    from .order_build import lines_from_model, lines_from_run  # here: order_build imports this module
+
+    if a.bags != 1 and not a.run:
+        print("brickmagination order: --bags only works with --run", file=sys.stderr)
+        return 1
     try:
-        res = write_order(read_parts_csv(a.parts), a.out, a.by)
-    except (OSError, ValueError, csv.Error) as e:
+        if a.parts:
+            lines = read_parts_csv(a.parts)
+        elif a.run:
+            lines = lines_from_run(a.run, a.bags)
+        elif a.model:
+            lines = lines_from_model(a.model)
+        res = write_order(lines, a.out, a.by)
+    except (OSError, RuntimeError, ValueError, csv.Error) as e:
         print(f"brickmagination order: {e}", file=sys.stderr)
         return 1
     print(f"Wrote {res.groups} part list(s), {res.lines} line(s), {res.pieces} piece(s) to {res.out_dir}")
