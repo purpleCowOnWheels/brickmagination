@@ -1,0 +1,202 @@
+"""Order writer: turn a list of parts into upload-ready part lists for Brickwith (brickwith.com, the Gobricks shop).
+
+One Rebrickable-format CSV is written per group, plus order_summary.csv. Brickwith packs each uploaded part list as its own
+bag, so one file per group is how the parts arrive already separated. Nothing here uses the network.
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import re
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+from .inventory import NOT_REAL_COLOURS, _norm_colour, colour_tables
+from .palette import load_config
+
+DEFAULT_OUT = Path("orders") / "order"
+DEFAULT_GROUP = "order"
+BY_CHOICES = ("group", "all", "part", "part-colour")
+SUMMARY_NAME = "order_summary.csv"
+LIST_RE = re.compile(r"(\d{2}|[1-9]\d{2})_[a-z0-9_]*\.csv")  # NN_<slug>.csv, the names write_order gives list files
+
+# This repo's LDraw number -> Rebrickable part ID, only where they differ. Both are verified against Brickwith's own product
+# data. Every other part passes through unchanged; Brickwith's upload page reports anything it cannot match.
+REBRICKABLE_PARTS = {"3023b": "3023", "3665a": "3665"}
+
+
+@dataclass(frozen=True)
+class Line:
+    part: str       # LDraw part number as used in this repo's palette, e.g. "3001", "3023b"
+    colour: int     # LDraw colour code, e.g. 4 for red
+    qty: int        # > 0
+    group: str = "" # optional group / bag name
+
+
+@dataclass
+class OrderResult:
+    out_dir: Path
+    files: list[Path]  # the list files, in group order
+    summary: Path
+    groups: int        # number of list files
+    lines: int         # rows across all list files
+    pieces: int        # sum of quantities
+
+
+# ---------------------------------------------------------------------------------------------------- input
+def _colour_code(cell: str) -> int | None:
+    """LDraw code for a cell holding a code or a colour name; None if the repo does not know it."""
+    by_name, _ = colour_tables()
+    try:
+        code = int(cell)
+    except ValueError:
+        code = by_name.get(_norm_colour(cell))
+    return code if code is not None and code not in NOT_REAL_COLOURS and code in by_name.values() else None
+
+
+def read_parts_csv(path: str | Path) -> list[Line]:
+    """Lines from a CSV with a header row: part, colour|color, quantity|qty and optionally group|bag (any case)."""
+    with open(path, newline="", encoding="utf-8-sig") as f:
+        reader = csv.reader(f)
+        rows = ((reader.line_num, [c.strip() for c in row]) for row in reader)
+        rows = ((n, row) for n, row in rows if any(row))  # blank lines are skipped
+        header_at, header = next(rows, (1, []))
+        names = [h.lower() for h in header]
+
+        def column(*aliases: str, required: bool = True) -> int | None:
+            for a in aliases:
+                if a in names:
+                    return names.index(a)
+            if required:
+                raise ValueError(f"{path}, line {header_at}: missing column {' or '.join(aliases)} in the header row")
+            return None
+
+        at = {"part": column("part"), "colour": column("colour", "color"), "quantity": column("quantity", "qty")}
+        group_at = column("group", "bag", required=False)
+        lines = []
+        for n, row in rows:
+            def cell(i: int | None) -> str:
+                return row[i] if i is not None and i < len(row) else ""
+
+            values = {k: cell(i) for k, i in at.items()}
+            if empty := [k for k, v in values.items() if not v]:
+                raise ValueError(f"{path}, line {n}: missing {', '.join(empty)}")
+            code = _colour_code(values["colour"])
+            if code is None:
+                raise ValueError(f"{path}, line {n}: unknown colour {values['colour']!r}")
+            try:
+                qty = int(values["quantity"])
+            except ValueError:
+                qty = 0
+            if qty <= 0:
+                raise ValueError(f"{path}, line {n}: quantity must be a positive whole number, not {values['quantity']!r}")
+            lines.append(Line(values["part"].lower(), code, qty, cell(group_at)))
+    return lines
+
+
+# ---------------------------------------------------------------------------------------------------- grouping
+def rebrickable_part(part: str) -> str:
+    """The Rebrickable part ID written to the upload file."""
+    return REBRICKABLE_PARTS.get(part, part)
+
+
+def _part_name(part: str) -> str:
+    families = load_config()["families"].values()
+    return next((name for f in families for stem, name in f["parts"] if stem == part), part)
+
+
+def _colour_name(code: int) -> str:
+    return colour_tables()[1].get(code, str(code))
+
+
+def group_lines(lines: list[Line], by: str = "group") -> dict[str, list[Line]]:
+    """{group name: lines}, groups in order of first appearance, equal (part, colour) lines in a group added together.
+
+    Each returned line carries the name of the group it is in.
+    """
+    if by not in BY_CHOICES:
+        raise ValueError(f"unknown grouping {by!r}; use one of: {', '.join(BY_CHOICES)}")
+    totals: dict[str, dict[tuple[str, int], int]] = {}
+    for line in lines:
+        if by == "group":
+            name = line.group or DEFAULT_GROUP
+        elif by == "all":
+            name = DEFAULT_GROUP
+        elif by == "part":
+            name = _part_name(line.part)
+        else:
+            name = f"{_part_name(line.part)} {_colour_name(line.colour)}"
+        group = totals.setdefault(name, {})
+        group[line.part, line.colour] = group.get((line.part, line.colour), 0) + line.qty
+    return {name: [Line(p, c, q, name) for (p, c), q in group.items()] for name, group in totals.items()}
+
+
+# ---------------------------------------------------------------------------------------------------- output
+def _slug(name: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_") or "group"
+
+
+def _write_csv(path: Path, header: list[str], rows: list[list]) -> None:
+    with path.open("w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f, lineterminator="\n")
+        w.writerow(header)
+        w.writerows(rows)
+
+
+def write_order(lines: list[Line], out_dir: str | Path, by: str = "group") -> OrderResult:
+    """Write one NN_<slug>.csv per group and order_summary.csv, replacing those of an earlier order in out_dir."""
+    groups = group_lines(lines, by)
+    if not groups:
+        raise ValueError("no parts to order: the list is empty")
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    for old in out.iterdir():  # stale lists must not linger; anything else is left alone
+        if old.is_file() and (old.name == SUMMARY_NAME or LIST_RE.fullmatch(old.name)):
+            old.unlink()
+
+    files, summary_rows, pieces = [], [], 0
+    for n, (name, group) in enumerate(groups.items(), 1):
+        totals: dict[tuple[str, int], int] = {}
+        for line in group:  # two LDraw numbers can be one Rebrickable part
+            key = rebrickable_part(line.part), line.colour
+            totals[key] = totals.get(key, 0) + line.qty
+        rows = sorted(totals.items(), key=lambda kv: (-kv[1], kv[0]))
+        path = out / f"{n:02d}_{_slug(name)}.csv"
+        _write_csv(path, ["Part", "Color", "Quantity"], [[part, colour, qty] for (part, colour), qty in rows])
+        files.append(path)
+        summary_rows += [[path.name, name, part, _colour_name(colour), colour, qty] for (part, colour), qty in rows]
+        pieces += sum(totals.values())
+    summary = out / SUMMARY_NAME
+    _write_csv(summary, ["list_file", "group", "part", "colour", "colour_code", "quantity"], summary_rows)
+    return OrderResult(out, files, summary, len(files), len(summary_rows), pieces)
+
+
+# ---------------------------------------------------------------------------------------------------- command
+def add_arguments(ap: argparse.ArgumentParser) -> None:
+    ap.add_argument("--parts", required=True, metavar="FILE",
+                    help="CSV with a header row: part, colour (LDraw code or name), quantity and optionally group")
+    ap.add_argument("--out", default=str(DEFAULT_OUT), metavar="DIR", help="folder for the part lists (default: %(default)s)")
+    ap.add_argument("--by", choices=BY_CHOICES, default="group", help="how to split the lists (default: %(default)s)")
+
+
+def run_order(a: argparse.Namespace) -> int:
+    try:
+        res = write_order(read_parts_csv(a.parts), a.out, a.by)
+    except (OSError, ValueError, csv.Error) as e:
+        print(f"brickmagination order: {e}", file=sys.stderr)
+        return 1
+    print(f"Wrote {res.groups} part list(s), {res.lines} line(s), {res.pieces} piece(s) to {res.out_dir}")
+    print("Upload each list at Brickwith's part-list upload page as its own part list, so each is packed as a separate bag.")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="brickmagination order", description="Write Brickwith part lists from a parts CSV.")
+    add_arguments(ap)
+    return run_order(ap.parse_args(argv))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

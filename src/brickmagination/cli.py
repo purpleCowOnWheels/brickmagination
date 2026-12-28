@@ -122,6 +122,9 @@ def _main(argv: list[str] | None = None) -> int:
     from .inventory import add_arguments as add_inventory_arguments
 
     add_inventory_arguments(sub.add_parser("inventory", help="make a palette.json from the sets you own (Rebrickable or a local file)"))
+    from .order import add_arguments as add_order_arguments
+
+    add_order_arguments(sub.add_parser("order", help="write Brickwith part lists from a parts CSV (no network)"))
     sub.add_parser("doctor", help="check Python, brickagent, BrickNet meshes, LPub3D and the API key (no API call, no cost)")
     ip = sub.add_parser("instructions", help="make the instructions PDF from an existing run folder (no model call)")
     ip.add_argument("path", help="run folder, or its build.py / model.mpd")
@@ -172,6 +175,10 @@ def _main(argv: list[str] | None = None) -> int:
         from .inventory import run_inventory
 
         return run_inventory(a)
+    if a.cmd == "order":
+        from .order import run_order
+
+        return run_order(a)
     if a.cmd == "run-modules":
         from .modules import run_modules
 

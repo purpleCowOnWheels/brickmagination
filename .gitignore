@@ -4,6 +4,7 @@ __pycache__/
 .DS_Store
 runs/
 output/
+orders/
 *.tmp
 .env
 .env.*
