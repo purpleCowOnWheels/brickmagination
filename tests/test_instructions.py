@@ -314,6 +314,23 @@ def test_cover_says_how_many_bags(monkeypatch, tmp_path, bags, note):
     assert seen["note"] == note.format(steps=info["steps"])
 
 
+@pytest.mark.parametrize("pieces, bags", [(200, 1), (201, 2)])
+def test_bags_by_default_over_200_pieces(monkeypatch, tmp_path, pieces, bags):
+    from types import SimpleNamespace
+
+    from brickagent import Assembly, move
+    model = Assembly("row")
+    for i in range(pieces):
+        model.add("brick 2x2", pose=move(40 * (i % 20), 0, 40 * (i // 20)), color="red")
+    instructions = _fake_renders(monkeypatch)
+    seen = {}
+    monkeypatch.setattr(instructions, "build_booklet",
+                        lambda *a, **k: seen.update(k) or {"steps": [], "parts": 0.0, "total_pages": 1})
+    monkeypatch.setattr(instructions, "compose_cover", lambda *a, **k: None)
+    monkeypatch.setattr(lpub, "render_png", lambda *a, **k: SimpleNamespace(seconds=0.0))
+    make_instructions(model, tmp_path, "t")
+    assert seen["bags"] == bags
+
 def test_rejects_bags_below_one(tmp_path):
     with pytest.raises(ValueError, match="at least 1"):
         make_instructions(house(), tmp_path, "t", bags=0)
@@ -350,7 +367,7 @@ def test_automatic_bags_agree_with_the_order_lists(monkeypatch, tmp_path, capsys
     monkeypatch.setattr(instructions, "build_booklet", booklet)
     monkeypatch.setattr(instructions, "compose_cover", cover)
     monkeypatch.setattr(lpub, "render_png", lambda *a, **k: SimpleNamespace(seconds=0.0))
-    make_instructions(model, tmp_path, "t", bags=None, bag_pieces=size)
+    make_instructions(model, tmp_path, "t", bag_pieces=size)
     said = capsys.readouterr().err
     lines = lines_from_run(tmp_path, None, bag_pieces=size)
     bags = seen["bags"]

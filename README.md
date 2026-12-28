@@ -230,8 +230,8 @@ the folder's `build.py`, with the same checks as `instructions`, to get the step
 no `build.py` is written as one bag (with `--bags N` above 1 it is an error).
 `instructions` chooses the same way, so the PDF's bag numbers match the part lists: give both commands the same `--bags` or
 `--bag-pieces` if you give either. Leave `--by` at its default, or the bags are merged or split differently; with another
-`--by` and no `--bags N`, no bags are made. The PDF that `run` and `run-modules` make has no bag marks; run
-`instructions` on the run folder to add them.
+`--by` and no `--bags N`, no bags are made. `run` and `run-modules` mark bags in their PDF the same way, and take the same
+`--bags` and `--bag-pieces`.
 
 ## What a run folder contains
 
