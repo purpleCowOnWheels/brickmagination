@@ -378,3 +378,55 @@ def test_automatic_bags_agree_with_the_order_lists(monkeypatch, tmp_path, capsys
     bag_of = bag_of_step([len(s.parts) for s in steps], bags)
     in_pdf = Counter((f"bag {b}", flat[i].stem.lower(), flat[i].color) for b, step in zip(bag_of, steps) for i in step.parts)
     assert dict(in_pdf) == {(x.group, x.part, x.colour): x.qty for x in lines}
+
+
+# ---------------------------------------------------------------- compact steps
+
+
+def _bricks(spots):
+    from brickagent import Assembly, move
+    model = Assembly("spots")
+    for x, z in spots:  # in studs
+        model.add("brick 2x2", pose=move(20 * x, 0, 20 * z), color="red")
+    return model
+
+
+def _spread(flat, step):
+    """The longest side, in studs, of the area one step's parts cover."""
+    box = np.array([_bounds(flat[i]) for i in step.parts])
+    return float(np.max(box[:, 1].max(0)[[0, 2]] - box[:, 0].min(0)[[0, 2]])) / 20
+
+
+def test_distant_groups_on_one_layer_are_separate_steps():
+    flat, steps = order_steps(_bricks([(0, 0), (2, 0), (40, 0), (42, 0)]))
+    assert [sorted(s.parts) for s in steps] == [[0, 1], [2, 3]]
+
+
+def test_a_compact_layer_stays_one_step():
+    flat, steps = order_steps(_bricks([(0, 0), (2, 0), (0, 2), (2, 2), (6, 0)]))
+    assert [sorted(s.parts) for s in steps] == [[0, 1, 2, 3, 4]]
+
+
+def test_a_long_wall_is_built_from_one_end_to_the_other():
+    flat, steps = order_steps(_bricks([(x, 0) for x in range(0, 60, 2)]))
+    assert all(_spread(flat, s) <= 16 and len(s.parts) <= 8 for s in steps)
+    middles = [np.mean([flat[i].pos[0] for i in s.parts]) for s in steps]
+    assert middles == sorted(middles)
+
+
+def test_no_flood_of_single_part_steps():
+    flat, steps = order_steps(_bricks([(x, z) for x in range(0, 40, 4) for z in (0, 4)]))
+    assert min(len(s.parts) for s in steps) > 1
+
+
+def test_small_far_layer_does_not_join_the_previous_step():
+    from brickagent import Assembly, move
+    model = _bricks([(0, 0), (40, 0)])
+    model.add("brick 2x2", pose=move(0, -24, 0), color="blue")
+    flat, steps = order_steps(model)
+    assert all(_spread(flat, s) <= 16 for s in steps)
+
+
+def test_step_order_is_deterministic():
+    model = _bricks([(x, z) for x in range(0, 30, 2) for z in (0, 10)])
+    assert order_steps(model)[1] == order_steps(model)[1]

@@ -25,6 +25,10 @@ from .order_build import DEFAULT_BAG_PIECES, auto_bags, bag_of_step, describe_ba
 RENDER = 1600  # side of the square step renders in pixels
 DEFAULT_CAP = 8
 EPS = 0.5  # LDU tolerance when comparing heights
+LINK = 80  # LDU: parts with a wider gap than this (4 studs) on the table plan never share a step
+SPREAD = 320  # LDU: how far one step may reach along x or z (16 studs), or SPREAD_PARTS times its longest part
+SPREAD_PARTS = 2
+NEARBY = 240  # LDU: parts that all fit within this (12 studs) are one area whatever the gaps between them
 
 
 # ---------------------------------------------------------------- step ordering
@@ -40,17 +44,106 @@ def _bounds(p: Placed) -> np.ndarray:
     return np.stack((box.min(0), box.max(0)))  # (lo, hi); +y is down, so hi[1] is the bottom of the part
 
 
+def _gap(a: np.ndarray, b: np.ndarray) -> float:
+    """Distance between two parts on the table plan; `a` and `b` are ((x, z) low, (x, z) high) footprints."""
+    return float(np.hypot(*np.maximum(np.maximum(a[0] - b[1], b[0] - a[1]), 0)))
+
+
+def _extent(group: list[int], foot: np.ndarray) -> float:
+    """How far the parts reach along x or z, whichever is further."""
+    return float((foot[group, 1].max(0) - foot[group, 0].min(0)).max())
+
+
+def _compact(group: list[int], foot: np.ndarray) -> bool:
+    """Whether the parts reach no further than one step may."""
+    longest = float((foot[group, 1] - foot[group, 0]).max())
+    return _extent(group, foot) <= max(SPREAD, SPREAD_PARTS * longest) + EPS
+
+
+def _together(a: list[int], b: list[int], foot: np.ndarray) -> bool:
+    """Whether two groups are close enough to be one step."""
+    return _extent(a + b, foot) <= NEARBY + EPS or (_near(a, b, foot) <= LINK and _compact(a + b, foot))
+
+
+def _clusters(parts: list[int], foot: np.ndarray) -> list[list[int]]:
+    """`parts` in sets that no gap wider than LINK runs through."""
+    left, out = list(parts), []
+    while left:
+        found = [left.pop(0)]
+        for i in found:  # grows while it is walked
+            near = [j for j in left if _gap(foot[i], foot[j]) <= LINK]
+            found += near
+            left = [j for j in left if j not in near]
+        out.append(found)
+    return out
+
+
+def _areas(parts: list[int], foot: np.ndarray, cap: int) -> list[list[int]]:
+    """Split one layer's parts into steps that each cover one small area, at most `cap` parts in each.
+
+    Separate clusters are split apart first; a cluster that is too big or reaches too far is cut across its longer side.
+    """
+    if len(parts) <= cap and _extent(parts, foot) <= NEARBY + EPS:
+        return [parts]
+    found = _clusters(parts, foot)
+    if len(found) > 1:
+        return [g for c in found for g in _areas(c, foot, cap)]
+    n = len(parts)
+    if n <= cap and _compact(parts, foot):
+        return [parts]
+    centre = foot.mean(1)
+    span = centre[parts].max(0) - centre[parts].min(0)
+    axis = int(span[1] > span[0])
+    line = sorted(parts, key=lambda i: (centre[i][axis], centre[i][1 - axis], i))
+    pieces = max(-(-n // cap), 2)
+    cut = round(n * (pieces // 2) / pieces)
+    return _areas(line[:cut], foot, cap) + _areas(line[cut:], foot, cap)
+
+
+def _near(a: list[int], b: list[int], foot: np.ndarray) -> float:
+    return min(_gap(foot[i], foot[j]) for i in a for j in b)
+
+
+def _join_small(groups: list[list[int]], foot: np.ndarray, cap: int) -> list[list[int]]:
+    """Merge a group of under half `cap` into its nearest neighbour where the two still make one compact step."""
+    groups = list(groups)
+    while True:
+        pairs = [(_near(a, b, foot), i, j) for i, a in enumerate(groups) for j, b in enumerate(groups)
+                 if i < j and min(len(a), len(b)) < cap / 2 and len(a) + len(b) <= cap and _together(a, b, foot)]
+        best = min(pairs, default=None)
+        if best is None:
+            return groups
+        _, i, j = best
+        groups[i] += groups.pop(j)
+
+
+def _walk(groups: list[list[int]], foot: np.ndarray, after: list[int]) -> list[list[int]]:
+    """Order the steps so each is the nearest one left to the step before it (`after` for the first)."""
+    left, out = list(groups), []
+    while left:
+        if after:
+            here = foot[after].mean((0, 1))
+            best = min(range(len(left)), key=lambda k: (_near(left[k], after, foot),
+                                                        float(np.hypot(*(foot[left[k]].mean((0, 1)) - here))), k))
+        else:  # start in one corner
+            best = min(range(len(left)), key=lambda k: (*foot[left[k]].mean((0, 1))[::-1], k))
+        after = left.pop(best)
+        out.append(after)
+    return out
+
+
 def order_steps(model, cap: int = DEFAULT_CAP) -> tuple[tuple[Placed, ...], list[Step]]:
     """Group the parts of `model` (an Assembly) into build steps, lowest first.
 
     A part is only added once it stands on the table or connects to a part from an earlier step, so nothing is placed
     in mid-air: a part that hangs is clipped on from underneath after its holder. Layers are never mixed in one step.
-    Within a layer, parts are chained by distance so each step is a compact cluster of at most `cap` parts.
+    Within a layer, each step is one compact area of at most `cap` parts (see _areas), and the next step is the nearest
+    one left, so building moves from an area to its neighbour.
     """
     flat = brickagent.parts(model)
     box = [_bounds(p) for p in flat]
     bottom = np.array([b[1][1] for b in box])
-    centre = np.array([(b[0] + b[1])[[0, 2]] / 2 for b in box]) if flat else np.zeros((0, 2))
+    foot = np.array([b[:, [0, 2]] for b in box])  # (low, high) x and z of each part
 
     # layer index from bottom height, rounded to the tolerance; larger y is lower
     keys = sorted({round(float(v) / EPS) for v in bottom}, reverse=True)
@@ -69,25 +162,16 @@ def order_steps(model, cap: int = DEFAULT_CAP) -> tuple[tuple[Placed, ...], list
         ready = [i for i in waiting if layer_of[i] == 0 or touching[i] & placed]
         ready = ready or list(waiting)  # nothing joins (a disconnected model): carry on from the lowest part
         layer = min(layer_of[i] for i in ready)
-        left = sorted((i for i in ready if layer_of[i] == layer), key=lambda i: (centre[i][1], centre[i][0], i))
+        left = sorted(i for i in ready if layer_of[i] == layer)
         waiting.difference_update(left)
         placed.update(left)
-        # near-even groups (sizes differ by at most one, none above cap), so no tiny remainder
-        size = -(-len(left) // -(-len(left) // cap))
-        groups = []
-        while left:
-            group = [left.pop(0)]
-            while left and len(group) < size:
-                mid = centre[group].mean(0)
-                nxt = min(left, key=lambda i: float(np.hypot(*(centre[i] - mid))))
-                left.remove(nxt)
-                group.append(nxt)
-            groups.append(group)
-        # a layer of one or two parts joins the previous step when nothing in it connects to that step
+        last = list(steps[-1].parts) if steps else []
+        groups = _walk(_join_small(_areas(left, foot, cap), foot, cap), foot, last)
+        # a layer of one or two parts joins the previous step when it is close by and nothing in it connects to that step
         if len(groups) == 1 and len(groups[0]) <= 2 and steps:
-            prev = set(steps[-1].parts)
-            if len(prev) + len(groups[0]) <= cap and not any(touching[i] & prev for i in groups[0]):
-                steps[-1] = Step((*steps[-1].parts, *groups[0]), layer)
+            if (len(last) + len(groups[0]) <= cap and not any(touching[i] & set(last) for i in groups[0])
+                    and _together(last, groups[0], foot)):
+                steps[-1] = Step((*last, *groups[0]), layer)
                 continue
         steps.extend(Step(tuple(g), layer) for g in groups)
     return flat, steps
