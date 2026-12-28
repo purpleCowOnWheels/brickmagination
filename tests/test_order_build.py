@@ -6,10 +6,10 @@ from pathlib import Path
 
 import pytest
 
-from brickmagination import order
+from brickmagination import order, order_build
 from brickmagination.instructions import order_steps
 from brickmagination.order import Line
-from brickmagination.order_build import bag_of_step, lines_from_model, lines_from_run
+from brickmagination.order_build import auto_bags, bag_of_step, lines_from_model, lines_from_run
 
 ROT = "1 0 0 0 1 0 0 0 1"
 
@@ -170,3 +170,112 @@ def test_command_bad_run_exits_1(tmp_path, capsys):
     assert order.main(["--run", str(tmp_path), "--out", str(tmp_path / "out")]) == 1
     err = capsys.readouterr().err
     assert err.startswith("brickmagination order: ") and "Traceback" not in err
+
+
+# ---------------------------------------------------------------- automatic bag count
+
+@pytest.mark.parametrize("pieces, bags", [(0, 1), (148, 1), (175, 1), (200, 1), (201, 2), (250, 2), (300, 2), (400, 3),
+                                          (1000, 7)])
+def test_auto_bags(pieces, bags):
+    assert auto_bags(pieces) == bags
+
+
+def test_auto_bags_target_size():
+    assert (auto_bags(40, 30), auto_bags(41, 30), auto_bags(90, 30)) == (1, 2, 3)
+
+
+@pytest.mark.parametrize("args, what", [((10, 0), "bag pieces"), ((-1,), "negative")])
+def test_auto_bags_errors(args, what):
+    with pytest.raises(ValueError, match=what):
+        auto_bags(*args)
+
+
+@pytest.fixture
+def no_build(monkeypatch):
+    monkeypatch.setattr(order_build.subprocess, "run", lambda *a, **k: pytest.fail("build.py must not run"))
+
+
+@pytest.mark.parametrize("argv", [[], ["--bags", "auto"], ["--bags", "1"], ["--bag-pieces", "1000"]])
+def test_command_one_bag_does_not_run_the_script(run_dir, tmp_path, capsys, no_build, argv):
+    out = tmp_path / "out"
+    assert order.main(["--run", str(run_dir), "--out", str(out), *argv]) == 0
+    text = capsys.readouterr().out
+    assert "1 part list(s)" in text and ("1 bag (set" if "1" in argv else "1 bag (automatic)") in text
+    assert sorted(p.name for p in out.iterdir()) == ["01_order.csv", "order_summary.csv"]
+
+
+@pytest.mark.parametrize("by", ["all", "part", "part-colour"])
+def test_command_other_grouping_without_a_number_does_not_run_the_script(run_dir, tmp_path, capsys, no_build, by):
+    argv = ["--run", str(run_dir), "--by", by, "--bag-pieces", "1", "--out", str(tmp_path / "out")]
+    assert order.main(argv) == 0
+    assert "bag (" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("argv", [[], ["--bags", "auto"]])
+def test_command_automatic_bags(run_dir, tmp_path, capsys, argv):
+    size = len(order_steps(duck())[0]) // 3
+    bags = auto_bags(len(order_steps(duck())[0]), size)
+    assert bags > 1
+    out = tmp_path / "out"
+    assert order.main(["--run", str(run_dir), "--bag-pieces", str(size), "--out", str(out), *argv]) == 0
+    text = capsys.readouterr().out
+    assert f"{bags} part list(s)" in text and f"{bags} bags (automatic, about " in text
+
+
+def test_command_a_number_ignores_bag_pieces(run_dir, tmp_path, capsys):
+    argv = ["--run", str(run_dir), "--bags", "2", "--bag-pieces", "1", "--out", str(tmp_path / "out")]
+    assert order.main(argv) == 0
+    assert "2 bags (set with --bags)" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("argv", [["--bags", "0"], ["--bags", "lots"], ["--bags", "1.5"], ["--bag-pieces", "0"]])
+def test_command_bad_bag_values(run_dir, tmp_path, capsys, no_build, argv):
+    assert order.main(["--run", str(run_dir), "--out", str(tmp_path / "out"), *argv]) == 1
+    err = capsys.readouterr().err
+    assert err.startswith(f"brickmagination order: {argv[0]} must be") and "Traceback" not in err
+    assert not (tmp_path / "out").exists()
+
+
+@pytest.mark.parametrize("option", [["--bags", "1"], ["--bags", "auto"], ["--bag-pieces", "150"]])
+def test_command_bag_options_need_run(tmp_path, capsys, option):
+    path = tmp_path / "m.mpd"
+    path.write_text(MPD)
+    argv = ["--model", str(path), "--out", str(tmp_path / "out")]
+    assert order.main([*argv, *option]) == 1
+    assert f"{option[0]} only works with --run" in capsys.readouterr().err
+    assert order.main(argv) == 0  # without them nothing changes
+    assert "bag (" not in capsys.readouterr().out
+
+
+def test_command_automatic_without_a_build_script_is_one_bag(run_dir, tmp_path, capsys, no_build):
+    run = tmp_path / "run"
+    run.mkdir()
+    (run / "model.mpd").write_text(ref(4, "3001.dat") + "\n" + "\n".join([ref(1, "3005.dat")] * 250) + "\n")
+    out = tmp_path / "out"
+    assert order.main(["--run", str(run), "--out", str(out)]) == 0
+    text = capsys.readouterr().out
+    assert "1 part list(s)" in text and "251 piece(s)" in text
+    assert text.count("Written as 1 bag: the folder has no build script") == 1 and "(automatic" not in text
+    assert sorted(p.name for p in out.iterdir()) == ["01_order.csv", "order_summary.csv"]
+
+
+def test_command_bags_without_a_build_script_is_an_error(run_dir, tmp_path, capsys):
+    run = tmp_path / "run"
+    run.mkdir()
+    shutil.copy(run_dir / "model.mpd", run / "model.mpd")
+    assert order.main(["--run", str(run), "--bags", "2", "--out", str(tmp_path / "out")]) == 1
+    err = capsys.readouterr().err
+    assert "splitting into bags needs the folder's build.py" in err and "--bags 1 writes a single list" in err
+    assert not (tmp_path / "out").exists()
+
+
+@pytest.mark.parametrize("script, what", [("def build():\n    raise ValueError('broken')\n", "no usable model"),
+                                          ("import os\n\ndef build():\n    pass\n", "build.py not run")])
+def test_command_automatic_does_not_hide_a_bad_build_script(run_dir, tmp_path, capsys, script, what):
+    run = tmp_path / "run"
+    run.mkdir()
+    shutil.copy(run_dir / "model.mpd", run / "model.mpd")
+    (run / "build.py").write_text(script)
+    assert order.main(["--run", str(run), "--bag-pieces", "1", "--out", str(tmp_path / "out")]) == 1
+    assert what in capsys.readouterr().err
+    assert not (tmp_path / "out").exists()

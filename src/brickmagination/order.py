@@ -189,24 +189,30 @@ def write_order(lines: list[Line], out_dir: str | Path, by: str = "group") -> Or
 
 # ---------------------------------------------------------------------------------------------------- command
 def add_arguments(ap: argparse.ArgumentParser) -> None:
+    from .order_build import DEFAULT_BAG_PIECES  # here: order_build imports this module
+
     src = ap.add_mutually_exclusive_group(required=True)
     src.add_argument("--parts", metavar="FILE",
                      help="CSV with a header row: part, colour (LDraw code or name), quantity and optionally group")
     src.add_argument("--run", metavar="DIR", help="a finished run folder")
     src.add_argument("--model", metavar="FILE", help="an LDraw model file (.mpd or .ldr)")
     src.add_argument("--set", metavar="NUM", help=f"set number, e.g. 31108-1 (needs {KEY_VAR} unless the set is cached)")
-    ap.add_argument("--bags", type=int, default=1, metavar="N",
-                    help="with --run: split into N bags that follow the building instructions (default: %(default)s)")
+    ap.add_argument("--bags", metavar="N",
+                    help="with --run: split into N bags that follow the building instructions, or auto to choose by the size of "
+                         "the build (default: auto)")
+    ap.add_argument("--bag-pieces", type=int, metavar="N",
+                    help=f"with --run: pieces per bag that auto aims for (default: {DEFAULT_BAG_PIECES})")
     ap.add_argument("--refresh", action="store_true", help="with --set: fetch again even if a cached copy exists")
     ap.add_argument("--out", default=str(DEFAULT_OUT), metavar="DIR", help="folder for the part lists (default: %(default)s)")
     ap.add_argument("--by", choices=BY_CHOICES, default="group", help="how to split the lists (default: %(default)s)")
 
 
 def run_order(a: argparse.Namespace) -> int:
-    from .order_build import lines_from_model, lines_from_run  # here: order_build imports this module
+    from .order_build import bag_options, describe_bags, lines_from_model, lines_from_run  # here: order_build imports this module
 
-    if a.bags != 1 and not a.run:
-        print("brickmagination order: --bags only works with --run", file=sys.stderr)
+    given = "--bags" if a.bags is not None else "--bag-pieces" if a.bag_pieces is not None else None
+    if given and not a.run:
+        print(f"brickmagination order: {given} only works with --run", file=sys.stderr)
         return 1
     notes: list[str] = []
     try:
@@ -214,7 +220,15 @@ def run_order(a: argparse.Namespace) -> int:
         if a.parts:
             lines = read_parts_csv(a.parts)
         elif a.run:
-            lines = lines_from_run(a.run, a.bags)
+            bags, bag_pieces = bag_options(a.bags, a.bag_pieces)
+            automatic = bags is None
+            if automatic and a.by != "group":  # these lists ignore bags, so there is no reason to run build.py
+                lines = lines_from_run(a.run)
+            else:
+                lines = lines_from_run(a.run, bags, bag_pieces=bag_pieces, notes=notes)
+                if not notes:  # a note already says how many bags and why
+                    used = len({x.group for x in lines})  # fewer than asked if the steps run out
+                    notes.append(describe_bags(used, sum(x.qty for x in lines), automatic))
         elif a.model:
             lines = lines_from_model(a.model)
         elif a.set:

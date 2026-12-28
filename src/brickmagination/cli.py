@@ -132,8 +132,10 @@ def _main(argv: list[str] | None = None) -> int:
     ip.add_argument("--title")
     ip.add_argument("--image", help="reference image for the cover (default: the run's reference.*)")
     add_steps_per_page(ip)
-    ip.add_argument("--bags", type=int, default=1, help="show which of N bags to open at each step, split as `order --run "
-                                                      "... --bags N` splits the parts (default: %(default)s, no bags)")
+    ip.add_argument("--bags", default="auto", metavar="N",
+                    help="show which of N bags to open at each step, split as `order --run ... --bags N` splits the parts; "
+                         "auto chooses by the size of the build (default: %(default)s)")
+    ip.add_argument("--bag-pieces", type=int, metavar="N", help="pieces per bag that auto aims for (default: 150)")
     rp = sub.add_parser("refine", help="review rounds on a finished run folder: model revises, kept only if scores improve")
     rp.add_argument("run_dir")
     rp.add_argument("--model", help="default: the run's own model (result.json)")
@@ -204,10 +206,13 @@ def _main(argv: list[str] | None = None) -> int:
         return 0
     if a.cmd == "instructions":
         from .booklet import make_booklet
+        from .order_build import bag_options
 
-        if a.bags < 1:
-            ap.error(f"--bags must be at least 1, not {a.bags}")
-        info = make_booklet(a.path, a.title, a.image, steps_per_page=a.steps_per_page, bags=a.bags)
+        try:
+            bags, bag_pieces = bag_options(a.bags, a.bag_pieces)
+        except ValueError as e:
+            ap.error(str(e))
+        info = make_booklet(a.path, a.title, a.image, steps_per_page=a.steps_per_page, bags=bags, bag_pieces=bag_pieces)
         print(json.dumps(info, indent=1))
         return 0
     a.prompt = a.prompt or a.prompt_pos

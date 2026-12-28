@@ -20,7 +20,7 @@ from pypdf import PdfReader, PdfWriter
 from . import lpub, lpub_batch
 from .progress import say, seconds
 from .layouts import DEFAULT_STEPS_PER_PAGE, LAYOUTS
-from .order_build import bag_of_step
+from .order_build import DEFAULT_BAG_PIECES, auto_bags, bag_of_step, describe_bags
 
 RENDER = 1600  # side of the square step renders in pixels
 DEFAULT_CAP = 8
@@ -576,17 +576,19 @@ def _parts_pages(flat, thumbnail, new_page, size) -> None:
 def make_instructions(model, out_dir, title: str, reference_image=None, *, cap: int = DEFAULT_CAP,
                       angles=(30, 45), scale: float | None = None,
                       views=("home", "front", "back"), timeout: float = 180, keep_work: bool = False,
-                      backend: str = "own", steps_per_page: int = DEFAULT_STEPS_PER_PAGE, bags: int = 1) -> dict:
+                      backend: str = "own", steps_per_page: int = DEFAULT_STEPS_PER_PAGE, bags: int | None = 1,
+                      bag_pieces: int = DEFAULT_BAG_PIECES) -> dict:
     """Build `<out_dir>/<slug>.mpd`, `_cover.png` and `_instructions.pdf` from a checked model.
 
-    With `bags` > 1 the pages say which bag to open when (the "own" backend only).
+    With `bags` > 1 the pages say which bag to open when (the "own" backend only). `bags` None chooses by the number of pieces
+    (see auto_bags; one bag with another backend).
     Returns the paths plus the step count, page count and LPub3D timings in seconds.
     """
     if steps_per_page not in LAYOUTS:
         raise ValueError(f"steps_per_page must be one of {', '.join(map(str, LAYOUTS))}, not {steps_per_page}")
-    if bags < 1:
+    if bags is not None and bags < 1:
         raise ValueError(f"bags must be at least 1, not {bags}")
-    if bags > 1 and backend != "own":
+    if bags is not None and bags > 1 and backend != "own":
         raise ValueError(f"bags needs the own backend, not {backend}")
     out = Path(out_dir).resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -596,6 +598,12 @@ def make_instructions(model, out_dir, title: str, reference_image=None, *, cap: 
 
     flat, steps = order_steps(model, cap)
     say("instructions", f"{len(flat)} parts split into {len(steps)} building steps")
+    automatic = bags is None
+    if automatic:
+        bags = auto_bags(len(flat), bag_pieces) if backend == "own" else 1
+    used = max(bag_of_step([len(s.parts) for s in steps], bags), default=1)  # fewer than asked if steps run out
+    if used > 1:
+        say("instructions", describe_bags(used, len(flat), automatic))
     mpd = out / f"{slug}.mpd"
     text = emit_mpd(flat, steps, title, angles=angles, scale=scale)
     mpd.write_text(text)
@@ -613,7 +621,6 @@ def make_instructions(model, out_dir, title: str, reference_image=None, *, cap: 
     cover = out / f"{slug}_cover.png"
     ref = Path(reference_image) if reference_image else None
     if backend == "own":
-        used = max(bag_of_step([len(s.parts) for s in steps], bags), default=1)  # fewer than asked if steps run out
         compose_cover(title, pngs, parts_list(flat), cover, reference=ref,
                       note=f"Built in {used} bags" if used > 1 else "")
         booklet = build_booklet(flat, steps, title, cover, pdf, out, work, angles=angles, timeout=timeout,

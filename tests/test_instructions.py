@@ -8,6 +8,7 @@ from pypdf import PdfReader
 from brickmagination import lpub
 from brickmagination.instructions import (count_parts, count_steps, emit_mpd, make_instructions, order_steps, parts_list,
                                     _bounds)
+from brickmagination.order_build import bag_of_step
 from brickmagination.samples import bridge, house
 
 
@@ -316,3 +317,47 @@ def test_cover_says_how_many_bags(monkeypatch, tmp_path, bags, note):
 def test_rejects_bags_below_one(tmp_path):
     with pytest.raises(ValueError, match="at least 1"):
         make_instructions(house(), tmp_path, "t", bags=0)
+
+
+@pytest.mark.parametrize("divide", [1, 3])
+def test_automatic_bags_agree_with_the_order_lists(monkeypatch, tmp_path, capsys, divide):
+    """The same small model, nobody saying how many bags: the booklet and the order lists pick the same count and split."""
+    import runpy
+    import shutil
+    from collections import Counter
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    from brickmagination.order_build import lines_from_run
+
+    monkeypatch.delenv("BRICKMAGINATION_LOG_LEVEL", raising=False)
+    duck = Path(__file__).resolve().parents[1] / "examples" / "duck" / "build.py"
+    shutil.copy(duck, tmp_path / "build.py")
+    model = runpy.run_path(str(duck))["build"]()
+    model.write(tmp_path / "model.mpd")
+    flat, steps = order_steps(model)
+    size = len(flat) // divide
+    instructions = _fake_renders(monkeypatch)
+    seen = {}
+
+    def booklet(flat, steps, *a, bags, **kw):
+        seen["bags"] = bags
+        return {"steps": [], "parts": 0.0, "total_pages": 1}
+
+    def cover(title, views, rows, out, **kw):
+        seen["note"] = kw["note"]
+
+    monkeypatch.setattr(instructions, "build_booklet", booklet)
+    monkeypatch.setattr(instructions, "compose_cover", cover)
+    monkeypatch.setattr(lpub, "render_png", lambda *a, **k: SimpleNamespace(seconds=0.0))
+    make_instructions(model, tmp_path, "t", bags=None, bag_pieces=size)
+    said = capsys.readouterr().err
+    lines = lines_from_run(tmp_path, None, bag_pieces=size)
+    bags = seen["bags"]
+    if divide == 1:  # one bag: no cover line, nothing said, as with --bags 1
+        assert bags == 1 and seen["note"] == "" and "bag" not in said and {x.group for x in lines} == {""}
+        return
+    assert bags > 1 and seen["note"] == f"Built in {bags} bags" and f"{bags} bags (automatic, about " in said
+    bag_of = bag_of_step([len(s.parts) for s in steps], bags)
+    in_pdf = Counter((f"bag {b}", flat[i].stem.lower(), flat[i].color) for b, step in zip(bag_of, steps) for i in step.parts)
+    assert dict(in_pdf) == {(x.group, x.part, x.colour): x.qty for x in lines}
