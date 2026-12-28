@@ -16,6 +16,11 @@ dependencies = [
     "pypdf>=7.3.1",
 ]
 
+[project.optional-dependencies]
+order-fill = [
+    "playwright>=1.50",
+]
+
 [project.urls]
 Homepage = "https://github.com/purpleCowOnWheels/brickmagination"
 Repository = "https://github.com/purpleCowOnWheels/brickmagination"

@@ -208,6 +208,24 @@ It writes one `NN_<group>.csv` per group and `order_summary.csv` to `orders/orde
 lists of an earlier order in that folder. `--by all` makes a single list, `--by part` one per part, and `--by part-colour` one
 per part and colour. Upload each list at Brickwith's part-list upload page as its own part list.
 
+### Fill the shopping bag (optional)
+
+`order-fill` does those uploads for you in a browser window you can watch. It **uploads your part lists to brickwith.com**,
+adds each one to the shopping bag as its own part list, and **stops at the bag, before checkout**. It does not sign in or
+enter address or payment details: you do that yourself in the window, which stays open until you close it.
+
+It needs Playwright and a Chromium browser, which are not installed by default:
+
+```
+uv sync --extra order-fill
+uv run playwright install chromium
+uv run brickmagination order-fill orders/order
+```
+
+`--copies N` asks for N copies of each list, and `--profile DIR` changes where the browser profile (and so the bag) is kept.
+Running it again adds the lists to the bag again. Pieces Brickwith does not have are left out, with a warning. Brickwith may
+change its site at any time and break this command; you can still upload the lists by hand.
+
 ## What a run folder contains
 
 Full detail, including compare and by-sections folders: [docs/outputs.md](docs/outputs.md).
@@ -239,6 +257,7 @@ Full detail, including compare and by-sections folders: [docs/outputs.md](docs/o
 | `brickmagination refine RUN_FOLDER` | review rounds: the model revises a finished run; a revision is kept only if it is valid and the measured scores improve |
 | `brickmagination inventory --sets 31108-1 10698-1` | make a palette from the sets you own (see below); no model call |
 | `brickmagination order --parts parts.csv` | Brickwith part lists from a parts CSV (see "Order the parts"); no model call |
+| `brickmagination order-fill orders/order` | upload those lists to Brickwith and add them to the bag, stopping before checkout (needs Playwright) |
 | `brickmagination run-modules PROMPT` | experimental: plan modules, build each, join them, then the PDF |
 | `python -m brickmagination.review RUN_FOLDER` | measured review of a build (symmetry, depth, proportions, holes, strays); no model call |
 

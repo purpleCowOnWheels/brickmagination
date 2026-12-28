@@ -125,6 +125,9 @@ def _main(argv: list[str] | None = None) -> int:
     from .order import add_arguments as add_order_arguments
 
     add_order_arguments(sub.add_parser("order", help="write Brickwith part lists from a parts CSV (no network)"))
+    from .order_browser import add_arguments as add_order_fill_arguments
+
+    add_order_fill_arguments(sub.add_parser("order-fill", help="add the part lists to the Brickwith bag in a browser; stops before checkout"))
     sub.add_parser("doctor", help="check Python, brickagent, BrickNet meshes, LPub3D and the API key (no API call, no cost)")
     ip = sub.add_parser("instructions", help="make the instructions PDF from an existing run folder (no model call)")
     ip.add_argument("path", help="run folder, or its build.py / model.mpd")
@@ -179,6 +182,10 @@ def _main(argv: list[str] | None = None) -> int:
         from .order import run_order
 
         return run_order(a)
+    if a.cmd == "order-fill":
+        from .order_browser import run_order_fill
+
+        return run_order_fill(a)
     if a.cmd == "run-modules":
         from .modules import run_modules
 
