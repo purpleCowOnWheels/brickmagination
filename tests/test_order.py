@@ -134,3 +134,16 @@ def test_command_bad_input_exits_1(tmp_path, capsys, text):
     err = capsys.readouterr().err
     assert err.startswith("brickmagination order: ") and "Traceback" not in err
     assert not (tmp_path / "out").exists()
+
+
+@pytest.mark.parametrize("ldraw, rebrickable", [(353, 1050), (330, 326), (326, 158), (37, 45), (57, 182), (43, 41)])
+def test_colour_ids_are_mapped_in_the_list_and_not_in_the_summary(tmp_path, ldraw, rebrickable):
+    res = order.write_order([Line("3001", ldraw, 1)], tmp_path)
+    assert res.files[0].read_text() == f"Part,Color,Quantity\n3001,{rebrickable},1\n"  # once: 330 gives 326, not 158
+    assert res.summary.read_text().splitlines()[1].endswith(f",{ldraw},1")
+
+
+def test_other_colours_pass_through(tmp_path):
+    res = order.write_order([Line("3001", c, 1) for c in (0, 4, 15, 71)], tmp_path)
+    assert res.files[0].read_text() == "Part,Color,Quantity\n3001,0,1\n3001,4,1\n3001,15,1\n3001,71,1\n"
+    assert len(order.REBRICKABLE_COLOURS) == 6
